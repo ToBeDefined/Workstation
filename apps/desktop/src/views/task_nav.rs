@@ -1,5 +1,8 @@
+use crate::ui_kit::{Metric, Paint};
+mod row;
 use crate::state::{DesktopIntent, Store, now_ms};
-use crate::theme as t;
+use row::task_row;
+
 use crate::types::{TaskSummary, status_label_zh};
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
@@ -9,21 +12,21 @@ pub fn task_sidebar(st: Store) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .px(px(14.0))
-        .pt(px(14.0))
-        .pb(px(10.0))
+        .px(Metric::InsetSection.points())
+        .pt(Metric::InsetSection.points())
+        .pb(Metric::InsetField.points())
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(k::heading("任务", 13.5))
                 .child(
                     view()
-                        .px(px(7.0))
-                        .py(px(1.0))
+                        .px(Metric::InsetRowPlus.points())
+                        .py(Metric::InsetThin.points())
                         .rounded_full()
-                        .bg(t::chip_bg())
+                        .bg(Paint::Chip.color())
                         .child(
                             text({
                                 let ov = st.overview();
@@ -38,9 +41,9 @@ pub fn task_sidebar(st: Store) -> View {
                                     )
                                 }
                             })
-                            .text_size(px(10.5))
+                            .text_size(Metric::TypeBadge.points())
                             .font_family("SF Mono, Menlo, monospace")
-                            .text_color(t::text_sec()),
+                            .text_color(Paint::Secondary.color()),
                         ),
                 ),
         )
@@ -56,8 +59,8 @@ pub fn task_sidebar(st: Store) -> View {
     });
 
     let search_box = view()
-        .px(px(12.0))
-        .pb(px(8.0))
+        .px(k::Space::Lg.to_points())
+        .pb(k::Space::Md.to_points())
         .child(k::labeled_text_field_with(
             "搜索任务",
             st.nav.task_search,
@@ -68,7 +71,7 @@ pub fn task_sidebar(st: Store) -> View {
             |i| i.element_ref(&search_ref),
         ));
 
-    let filter_row = view().px(px(12.0)).pb(px(8.0)).child({
+    let filter_row = view().px(k::Space::Lg.to_points()).pb(k::Space::Md.to_points()).child({
         let overview = st.overview();
         let st_filter = st.clone();
         k::select_pills_full(
@@ -80,18 +83,18 @@ pub fn task_sidebar(st: Store) -> View {
                         move || {
                             view()
                                 .test_id("badge-filter-gates")
-                                .px(px(5.0))
-                                .py(px(0.5))
+                                .px(Metric::InsetDense.points())
+                                .py(Metric::InsetHairline.points())
                                 .rounded_full()
-                                .bg(t::warn().opacity(0.18))
+                                .bg(Paint::Warning.color().opacity(0.18))
                                 .child(
                                     text(move || {
                                         k::sh(overview.get().stats.open_gates.to_string())
                                     })
-                                    .text_size(px(t::typography::SIZE_XS))
+                                    .text_size(Metric::TypeMicro.points())
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .font_family(t::typography::FONT_MONO_COMPACT)
-                                    .text_color(t::warn()),
+                                    .font_family(workstation_ui_kit::tokens::typography::FONT_MONO_COMPACT)
+                                    .text_color(Paint::Warning.color()),
                                 )
                                 .into_element()
                         },
@@ -113,9 +116,9 @@ pub fn task_sidebar(st: Store) -> View {
     let list = scroll().flex_1().w_full().child(
         view()
             .flex_col()
-            .gap(px(3.0))
-            .px(px(8.0))
-            .py(px(4.0))
+            .gap(Metric::InsetCompact.points())
+            .px(k::Space::Md.to_points())
+            .py(k::Space::Xs.to_points())
             .child(each(
                 move || filter_missions(&st_each),
                 |m: &TaskSummary| m.id.clone(),
@@ -127,13 +130,13 @@ pub fn task_sidebar(st: Store) -> View {
                 move || !has_matching_mission(&st_hint),
                 move || {
                     view()
-                        .py(px(20.0))
-                        .px(px(10.0))
+                        .py(k::Space::Xxl.to_points())
+                        .px(Metric::InsetField.points())
                         .items_center()
                         .child(
                             text("暂无匹配任务 · 点击「新建任务」派发自主任务")
-                                .text_size(px(11.2))
-                                .text_color(t::text_muted())
+                                .text_size(Metric::TypeAnnotation.points())
+                                .text_color(Paint::Hint.color())
                                 .text_center(),
                         )
                         .into_element()
@@ -142,13 +145,13 @@ pub fn task_sidebar(st: Store) -> View {
     );
 
     view()
-        .w(px(276.0))
-        .min_w(px(276.0))
+        .w(Metric::WidthInspector.points())
+        .min_w(Metric::WidthInspector.points())
         .h_full()
         .flex_col()
-        .bg(t::bg_side())
-        .border_r(px(1.0))
-        .border_color(t::hairline())
+        .bg(Paint::Sidebar.color())
+        .border_r(Metric::StrokeOutline.points())
+        .border_color(Paint::Divider.color())
         .child(header)
         .child(search_box)
         .child(filter_row)
@@ -191,198 +194,6 @@ pub(crate) fn filter_missions(st: &Store) -> Vec<TaskSummary> {
     crate::store_logic::sort_missions_for_sidebar(filtered)
 }
 
-fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonElement {
-    let id_for_press = item.get().id;
-    let tid = format!("task-row-{}", id_for_press);
-    let st_press = st.clone();
-    let st_hover = st.clone();
-    let st_title_col = st.clone();
-    let st_bg = st.clone();
-    let st_bd = st.clone();
-    let st_sel = st.clone();
-
-    k::interactive_row(&tid, move || st_press.select_task(&id_for_press))
-        .w_full()
-        .flex_row()
-        .items_start()
-        .gap(px(8.0))
-        .px(px(10.0))
-        .py(px(9.5))
-        .rounded(px(10.0))
-        .border_curve(BorderCurve::Continuous)
-        .border(px(1.0))
-        .selected(move || {
-            st_sel.effective_tab() == "task" && st_sel.selected_id().get() == item.get().id
-        })
-        .bg(move || {
-            if st_bg.effective_tab() == "task" && st_bg.selected_id().get() == item.get().id {
-                t::selected_row_bg()
-            } else {
-                t::hover_tint(0.0)
-            }
-        })
-        .border_color(move || {
-            if st_bd.effective_tab() == "task" && st_bd.selected_id().get() == item.get().id {
-                t::selected_row_border()
-            } else {
-                t::hover_tint(0.0)
-            }
-        })
-        .transition_all()
-        .duration(160.0)
-        .ease_bezier(0.23, 1.0, 0.32, 1.0)
-        .hover(move |s| {
-            let active =
-                st_hover.effective_tab() == "task" && st_hover.selected_id().get() == item.get().id;
-            if !active { s.bg(t::hover_row_bg()) } else { s }
-        })
-        .child(
-            view()
-                .w(px(14.0))
-                .pt(px(3.0))
-                .flex_row()
-                .justify_center()
-                .flex_none()
-                .child(status_indicator(item)),
-        )
-        .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(6.0))
-                        .child(
-                            text(move || k::sh(item.get().title))
-                                .text_size(px(12.8))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || {
-                                    let _ = (&st_title_col, &item);
-                                    t::text()
-                                })
-                                .number_of_lines(1)
-                                .flex_1(),
-                        )
-                        .child(row_right_meta(item)),
-                )
-                .child(
-                    text(move || {
-                        let m = item.get();
-                        let lbl = status_label_zh(&m.status);
-                        k::sh(workstation_desktop_core::mission_subtitle(
-                            &m.phase_text,
-                            &m.objective,
-                            &lbl,
-                            4,
-                            48,
-                        ))
-                    })
-                    .text_size(px(11.2))
-                    .text_color(t::text_muted())
-                    .number_of_lines(1),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(6.0))
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(5.0))
-                                .child(
-                                    text(move || {
-                                        let m = item.get();
-                                        let drv = crate::timeline::driver_label(&m.driver_kind);
-                                        match workstation_desktop_core::format_model_reasoning_badge(
-                                            m.model.as_deref(),
-                                            m.reasoning_effort.as_deref(),
-                                        ) {
-                                            Some(b) => k::sh(format!("{drv} · {b}")),
-                                            None => k::sh(drv),
-                                        }
-                                    })
-                                    .text_size(px(10.5))
-                                    .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::driver_color()),
-                                )
-                                .child(when(
-                                    move || item.get().pr_number.is_some(),
-                                    move || {
-                                        let m = item.get();
-                                        let num = m.pr_number.unwrap_or(0);
-                                        let label = if m.pr_provider.as_deref() == Some("gitlab") {
-                                            format!("MR !{num}")
-                                        } else {
-                                            format!("PR #{num}")
-                                        };
-                                        let tone = match m.ci_status.as_deref() {
-                                            Some("pass") => "ok",
-                                            Some("fail") => "bad",
-                                            Some("pending") => "warn",
-                                            _ => "accent",
-                                        };
-                                        k::pill(label, tone).into_element()
-                                    },
-                                )),
-                        )
-                        .child(
-                            text(move || {
-                                let m = item.get();
-                                k::sh(format_nav_task_meta(&m))
-                            })
-                            .text_size(px(10.5))
-                            .font_family("SF Mono, Menlo, monospace")
-                            .text_color(t::text_muted()),
-                        ),
-                ),
-        )
-}
-
-fn status_indicator(item: ReadSignal<TaskSummary>) -> AnyElement {
-    let is_gate = item.get().status == "waiting_gate";
-    if is_gate {
-        return view()
-            .w_full()
-            .items_center()
-            .justify_center()
-            .child(text("◆").text_size(px(10.5)).text_color(t::warn()))
-            .into_element();
-    }
-    view()
-        .pt(px(2.0))
-        .w_full()
-        .flex_row()
-        .justify_center()
-        .child(view().size(px(7.5)).rounded_full().bg(move || {
-            match crate::types::status_tone(&item.get().status) {
-                "accent" => t::accent(),
-                "ok" => t::ok(),
-                "bad" => t::bad(),
-                "warn" => t::warn(),
-                _ => t::text_muted(),
-            }
-        }))
-        .into_element()
-}
-
-fn row_right_meta(item: ReadSignal<TaskSummary>) -> AnyElement {
-    if item.get().status == "waiting_gate" {
-        return k::pill("待审批", "warn").into_element();
-    }
-    text(move || k::sh(time_ago_cn(item.get().updated_at)))
-        .text_size(px(10.0))
-        .text_color(t::text_muted())
-        .flex_none()
-        .into_element()
-}
-
 pub fn time_ago_cn(ts_ms: i64) -> String {
     workstation_desktop_core::format_time_ago_cn(now_ms() as i64, ts_ms)
 }
@@ -405,10 +216,10 @@ fn utility_section(st: Store) -> View {
     let mut kids: Vec<AnyElement> = Vec::new();
     kids.push(
         view()
-            .px(px(12.0))
-            .pt(px(8.0))
-            .pb(px(4.0))
-            .child(k::text_label("工具与资源", 10.5, t::text_muted()))
+            .px(k::Space::Lg.to_points())
+            .pt(k::Space::Md.to_points())
+            .pb(k::Space::Xs.to_points())
+            .child(k::text_label("工具与资源", 10.5, Paint::Hint.color()))
             .into_element(),
     );
     for (id, icon, label, required_feature) in items {
@@ -435,21 +246,21 @@ fn utility_section(st: Store) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .px(px(10.0))
-        .pt(px(6.0))
-        .pb(px(3.0))
+        .px(Metric::InsetField.points())
+        .pt(k::Space::Sm.to_points())
+        .pb(Metric::InsetCompact.points())
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(k::themed_svg_icon("window", 12.0))
-                .child(k::text_label("独立窗口", 10.5, t::text_muted())),
+                .child(k::text_label("独立窗口", 10.5, Paint::Hint.color())),
         )
         .child(
             view()
                 .flex_row()
-                .gap(px(4.0))
+                .gap(k::Space::Xs.to_points())
                 .child(k::btn_small(
                     "Diff",
                     k::BtnKind::Ghost,
@@ -485,10 +296,10 @@ fn utility_section(st: Store) -> View {
 
     view()
         .flex_col()
-        .gap(px(1.0))
-        .p(px(8.0))
-        .border_t(px(1.0))
-        .border_color(t::hairline())
+        .gap(Metric::InsetThin.points())
+        .p(k::Space::Md.to_points())
+        .border_t(Metric::StrokeOutline.points())
+        .border_color(Paint::Divider.color())
         .children(kids)
         .child(win_row)
 }
@@ -508,31 +319,31 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> nsh_base::Bu
     })
     .flex_row()
     .items_center()
-    .gap(px(10.0))
-    .px(px(10.0))
-    .py(px(6.5))
-    .rounded(px(8.0))
+    .gap(Metric::InsetField.points())
+    .px(Metric::InsetField.points())
+    .py(Metric::InsetRow.points())
+    .rounded(Metric::CornerControl.points())
     .selected(move || st_sel.effective_tab() == id_sel)
     .bg(move || {
         if st_bg.effective_tab() == id_bg {
-            t::accent_tint(0.10)
+            Paint::ActionWash.color()
         } else {
-            t::hover_tint(0.0)
+            Paint::Transparent.color()
         }
     })
-    .hover(|s| s.bg(t::hover_tint(0.04)))
+    .hover(|s| s.bg(Paint::HoverQuiet.color()))
     .transition_colors()
     .duration(150.0)
-    .child(k::themed_svg_icon(icon_name, 15.0).w(px(16.0)))
+    .child(k::themed_svg_icon(icon_name, 15.0).w(Metric::WidthAction.points()))
     .child(
         text(label_s)
-            .text_size(px(12.2))
+            .text_size(Metric::TypeEmphasis.points())
             .font_weight(FontWeight::MEDIUM)
             .text_color(move || {
                 if st_tx.effective_tab() == id_tx {
-                    t::accent_soft()
+                    Paint::ActionSurface.color()
                 } else {
-                    t::text_sec()
+                    Paint::Secondary.color()
                 }
             })
             .flex_1(),
@@ -555,18 +366,18 @@ fn gate_focus_banner(st: Store) -> AnyElement {
                 };
                 st_press.set_task_filter(next);
             })
-            .mx(px(10.0))
-            .mt(px(2.0))
-            .mb(px(6.0))
-            .px(px(10.0))
-            .py(px(7.0))
-            .rounded(px(9.0))
-            .bg(t::warn().opacity(0.10))
-            .border(px(1.0))
-            .border_color(t::warn().opacity(0.28))
+            .mx(Metric::InsetField.points())
+            .mt(k::Space::Xxs.to_points())
+            .mb(k::Space::Sm.to_points())
+            .px(Metric::InsetField.points())
+            .py(Metric::InsetRowPlus.points())
+            .rounded(Metric::CornerInput.points())
+            .bg(Paint::Warning.color().opacity(0.10))
+            .border(Metric::StrokeOutline.points())
+            .border_color(Paint::Warning.color().opacity(0.28))
             .hover(|s| {
-                s.bg(t::warn().opacity(0.17))
-                    .border_color(t::warn().opacity(0.45))
+                s.bg(Paint::Warning.color().opacity(0.17))
+                    .border_color(Paint::Warning.color().opacity(0.45))
             })
             .transition_colors()
             .duration(150.0)
@@ -580,9 +391,9 @@ fn gate_focus_banner(st: Store) -> AnyElement {
                     };
                     k::sh(format!("◆ {n} 个门禁待你裁决 · {action}"))
                 })
-                .text_size(px(11.2))
+                .text_size(Metric::TypeAnnotation.points())
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t::warn()),
+                .text_color(Paint::Warning.color()),
             )
             .into_element()
         },

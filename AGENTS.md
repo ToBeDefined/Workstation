@@ -16,12 +16,14 @@ Guidance for contributors and coding agents working in the **Workstation** repos
   - `crates/log-digest/` — Streaming log root-cause fingerprinting (`workstation-log-digest`).
 - `apps/desktop/` — Pure Rust NSH native macOS desktop app workspace (`apps/desktop/Cargo.toml`, edition 2024, zero WebView, zero QuickJS):
   - `crates/workstation-desktop-core/` — Pure MVI reducer and state mapping core (no UI framework dependencies).
+  - `crates/workstation-ui-kit/` — Cross-theme pure NSH UI primitives, layout, composites, and generated design tokens (zero business/IO dependencies).
   - `scripts/` — `build-app.sh`, `test-build-app.sh`, `setup-nsh-cli.sh`, `verify-e2e.sh`, `demo_fixture.py`.
+- `design-system/` — Cross-platform design token source of truth (`tokens.json`) and zero-Node generator (`sync_tokens.py`).
 - `clients/tern-plugin/` — Tern Luau plugin and verification runner (`scripts/verify.py`).
 - `contracts/` — Exported RPC JSON schemas (`workstation-server-schemas.json`).
 - `scripts/` — Offline verification (`verify.sh`), Rust toolchain verification (`verify-rust-toolchain.sh`), checksum-verified Luau tool installer (`install-luau-tools.sh`), shared Tern Luau verifier (`check-tern-luau.sh`), architecture guards (`architecture-guard.sh`), release manifest version parity checker (`check-version-parity.py`), shared macOS signing helper (`macos-signing.sh`), shared shell/Python linter (`lint-scripts.sh`), workflow linter (`lint-workflows.sh`), desktop purity checks (`desktop-purity-check.sh`), Tern manifest validation (`tern-manifest-check.py`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
-- `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
+- `docs/`, `evals/` — Normative standards (`docs/standards/`), guides, active architecture/design docs, runtime screenshots, and benchmark fixtures.
 
 The repository root and both Rust workspaces pin `channel = "1.99.1"`, `profile = "minimal"`, and `components = ["rustfmt", "clippy"]` in `rust-toolchain.toml`, `native/rust-toolchain.toml`, and `apps/desktop/rust-toolchain.toml`, and enforce `rust-version = "1.99.1"` (MSRV) across `native/` (`[workspace.package]` inherited by all member crates) and `apps/desktop/` (`workstation-desktop`, `workstation-desktop-core`, `workstation-ui-kit`). To upgrade the toolchain manually, update `channel` in all three `rust-toolchain.toml` files (and bump `rust-version` in `native/Cargo.toml` and the three `apps/desktop` manifests if raising the MSRV), then run `bash scripts/architecture-guard.sh`, `make preflight`, and `make lint` to verify no new formatting or `-D warnings` Clippy regressions before committing.
 
@@ -224,8 +226,28 @@ for bin in workstation-server workstation workstation-stdio-bridge; do
 done
 ```
 
+## Architecture & UI Constraint Standards (Mandatory)
+
+All new features, refactors, and UI changes MUST follow the normative constraint standards under `docs/standards/`:
+
+- [Overview & Core Rules](docs/standards/README.md) — `ARCH-01`..`ARCH-05`, `BUDGET-01`..`BUDGET-04`, and `GOV-01`..`GOV-03` ratchet governance.
+- [01 · Backend & Protocol Constraints](docs/standards/01-backend-and-protocol-constraints.md) — `SRV-*` / `PROTO-*` crate boundaries, single persistence + Outbox, plugin extension points, typed errors & security.
+- [02 · Desktop MVI & Feature Slices](docs/standards/02-desktop-mvi-and-feature-slices.md) — `DSK-*` pure core MVI loop, vertical feature slices, session isolation, threading & request-token discipline.
+- [03 · UI Design System & Component Kit](docs/standards/03-ui-design-system-and-component-kit.md) — `TOK-*` / `UI-*` L0–L3 four-layer design system, `workstation-ui-kit` completeness, view bans, and UI Gallery workflow.
+- [04 · Refactoring & Extension Playbooks](docs/standards/04-refactoring-and-extension-playbooks.md) — Strangler-fig decomposition roadmap, Step-by-Step SOPs, and PR Definition of Done checklist.
+
+Key enforced rules at a glance:
+
+1. **File & Function Budgets**: Production `.rs` files under `src/` (excluding `tests.rs`, `tests/` directories and `#[cfg(test)]` modules) MUST stay `<= 500` lines (`Guard 4` `FILE_BUDGET_MAX_LINES = 500`); server RPC `match method` arms MUST stay `<= 18` non-empty lines (`Guard 4`).
+2. **Backend Unidirectional Layering**: New tables, SQL queries, and Outbox events MUST live in `workstation-infrastructure` via `SqliteUnitOfWork`; MUST NOT add `Weak<AppState>` reverse-callback Ports, raw `serde_json::Value` business contracts, direct `rusqlite` outside infrastructure, or new `Store::append_event` calls.
+3. **Desktop Feature-Slice MVI**: New client state machines, validation, and `ViewModel` projections MUST live in pure `workstation-desktop-core` reducers with zero UI/IO dependencies; MUST NOT dump new `*_req_seq` atomics or feature state into root `StoreInfra`.
+4. **UI Kit Decoupling (Re-design Readiness)**: New and refactored presenter views under `apps/desktop/src/views/` MUST NOT contain raw `px(...)`, raw hex colors, direct palette `t::*()` calls, or `.set(...)`/`.update(...)` Signal mutations; build missing layout/composite controls in `workstation-ui-kit` first.
+5. **Extensible Plugin Boundaries**: Add new Agent drivers, workflow node handlers, code-host providers, and desktop workbench panels via registries/Ports rather than expanding central match/branch monoliths.
+6. **Ratchet Monotonicity**: `scripts/architecture-guard-baseline.json` MAY only be lowered or cleaned up—never raised or expanded with new exemptions.
+
 ## Guardrails for Coding Agents
 
+- Follow the normative standards in [docs/standards/README.md](docs/standards/README.md) for all new code, refactoring, and UI component work.
 - Run `make fmt` and `make lint` before pushing changes, and run the CI parity commands above for every workspace you touch.
 - Do **not** silence real Clippy defects (such as `clippy::never_loop` or `clippy::await_holding_lock`) with `#[allow(...)]` attributes or global lint disables.
 - Do **not** skip hooks (`--no-verify`) or weaken checks in `.githooks/pre-commit`, `scripts/verify.sh`, `scripts/architecture-guard.sh`, `.github/workflows/ci.yml`, or `.github/workflows/release.yml`.

@@ -113,7 +113,7 @@ async fn concurrent_bridge_subscribe_large_backlog_does_not_block_subsequent_rpc
         handle
             .state
             .store
-            .append_event(None, None, "log_chunk", json!({ "idx": i }))
+            .record_domain_event(None, None, "log_chunk", json!({ "idx": i }))
             .await
             .unwrap();
     }
@@ -229,7 +229,7 @@ async fn overflowed_events_subscription_recovers_all_missed_seqs_in_ascending_or
         let ev = handle
             .state
             .store
-            .append_event(
+            .record_domain_event(
                 None,
                 None,
                 "burst_event",
@@ -296,7 +296,7 @@ async fn idle_sessions_do_not_receive_unmatched_events_and_stay_responsive() {
         handle
             .state
             .store
-            .append_event(None, None, "tick", json!({ "i": i }))
+            .record_domain_event(None, None, "tick", json!({ "i": i }))
             .await
             .unwrap();
         handle.state.hub.publish_push(

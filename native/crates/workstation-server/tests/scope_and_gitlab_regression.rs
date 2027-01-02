@@ -998,7 +998,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .record_domain_event(
             Some(task.id.clone()),
             None,
             "agent_message",
@@ -1039,7 +1039,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .record_domain_event(
             Some(task.id.clone()),
             None,
             "workflow_approval_requested",
@@ -1051,7 +1051,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .record_domain_event(
             Some(task.id.clone()),
             None,
             "gate_cancelled",
@@ -1063,7 +1063,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .record_domain_event(
             Some(task.id.clone()),
             None,
             "mobile_verify_completed",
@@ -1083,7 +1083,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .record_domain_event(
             Some(task.id.clone()),
             None,
             "agent_message",
@@ -1466,7 +1466,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .record_domain_event(
             Some(task.id.clone()),
             None,
             "mobile_verify_completed",
@@ -1486,7 +1486,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .record_domain_event(
             Some(task.id.clone()),
             None,
             "agent_message",

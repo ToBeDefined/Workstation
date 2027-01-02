@@ -3,6 +3,7 @@ mod events;
 mod gates;
 mod leases;
 mod policy_rules;
+mod task_patch;
 mod tasks;
 mod workflows;
 
@@ -19,16 +20,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use workstation_application::{
-    AuthRepository, CheckpointRepository, EventBroadcaster, EventRepository, GateRepository,
-    LeaseRepository, MaintenanceRepository, MetaRepository, PolicyRuleRepository, TaskRepository,
-    TemplateRepository, WorkflowRepository,
-};
-use workstation_infrastructure::{
-    SqliteAuthRepo, SqliteCheckpointRepo, SqliteEventRepo, SqliteGateRepo, SqliteLeaseRepo,
-    SqliteMaintenanceRepo, SqliteMetaRepo, SqlitePolicyRuleRepo, SqliteTaskRepo,
-    SqliteTemplateRepo, SqliteWorkflowRepo,
-};
+use workstation_infrastructure::SqliteRepositories;
 
 pub type StatusChangeHook = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
@@ -36,36 +28,16 @@ pub type StatusChangeHook = Arc<dyn Fn(&str, &str) + Send + Sync>;
 pub struct Store {
     pub db: Db,
     pub hub: Arc<Hub>,
-    pub(crate) tasks: Arc<dyn TaskRepository>,
-    pub(crate) gates: Arc<dyn GateRepository>,
-    pub(crate) leases: Arc<dyn LeaseRepository>,
-    pub(crate) workflows: Arc<dyn WorkflowRepository>,
-    pub(crate) checkpoints: Arc<dyn CheckpointRepository>,
-    pub(crate) events: Arc<dyn EventRepository>,
-    pub(crate) policy_rules: Arc<dyn PolicyRuleRepository>,
-    pub(crate) templates: Arc<dyn TemplateRepository>,
-    pub(crate) auth: Arc<dyn AuthRepository>,
-    pub(crate) meta: Arc<dyn MetaRepository>,
-    pub(crate) maintenance: Arc<dyn MaintenanceRepository>,
+    pub(crate) repos: Arc<SqliteRepositories>,
     status_hook: Arc<parking_lot::Mutex<Option<StatusChangeHook>>>,
     pool_roots_generation: Arc<AtomicU64>,
 }
 
 impl Store {
     pub fn new(db: Db, hub: Arc<Hub>) -> Self {
-        let broadcaster: Arc<dyn EventBroadcaster> = Arc::new(HubEventBroadcaster(hub.clone()));
+        let broadcaster = Arc::new(HubEventBroadcaster(hub.clone()));
         Self {
-            tasks: SqliteTaskRepo::new(db.clone(), broadcaster.clone()),
-            gates: SqliteGateRepo::new(db.clone(), broadcaster.clone()),
-            leases: SqliteLeaseRepo::new(db.clone()),
-            workflows: SqliteWorkflowRepo::new(db.clone(), broadcaster.clone()),
-            checkpoints: SqliteCheckpointRepo::new(db.clone(), broadcaster.clone()),
-            events: SqliteEventRepo::new(db.clone(), broadcaster),
-            policy_rules: SqlitePolicyRuleRepo::new(db.clone()),
-            templates: SqliteTemplateRepo::new(db.clone()),
-            auth: SqliteAuthRepo::new(db.clone()),
-            meta: SqliteMetaRepo::new(db.clone()),
-            maintenance: SqliteMaintenanceRepo::new(db.clone()),
+            repos: Arc::new(SqliteRepositories::new(db.clone(), broadcaster)),
             db,
             hub,
             status_hook: Arc::new(parking_lot::Mutex::new(None)),
@@ -102,7 +74,8 @@ impl Store {
         limit: i64,
         archive_filter: ArchiveFilter,
     ) -> RpcResult<OverviewSnapshot> {
-        self.tasks
+        self.repos
+            .tasks
             .get_overview_snapshot(limit, archive_filter)
             .await
             .map_err(RpcError::from)
@@ -112,7 +85,8 @@ impl Store {
         &self,
         task_id: &str,
     ) -> RpcResult<Option<MissionSnapshot>> {
-        self.tasks
+        self.repos
+            .tasks
             .get_mission_snapshot(task_id)
             .await
             .map_err(RpcError::from)
@@ -122,7 +96,8 @@ impl Store {
         &self,
         task_id: &str,
     ) -> RpcResult<Option<WorkflowGraphSnapshot>> {
-        self.tasks
+        self.repos
+            .tasks
             .get_workflow_graph_snapshot(task_id)
             .await
             .map_err(RpcError::from)
@@ -132,14 +107,16 @@ impl Store {
         &self,
         task_id: &str,
     ) -> RpcResult<WorkflowNodesSnapshot> {
-        self.tasks
+        self.repos
+            .tasks
             .get_workflow_nodes_snapshot(task_id)
             .await
             .map_err(RpcError::from)
     }
 
     pub(crate) async fn get_capsule_inputs(&self, task_id: &str) -> RpcResult<CapsuleInputs> {
-        self.tasks
+        self.repos
+            .tasks
             .get_capsule_inputs(task_id)
             .await
             .map_err(RpcError::from)
@@ -147,6 +124,7 @@ impl Store {
 
     pub async fn sweep_storage(&self, max_events_per_task: i64) -> RpcResult<u64> {
         let (total_deleted, screenshot_paths) = self
+            .repos
             .maintenance
             .sweep_storage(max_events_per_task)
             .await
@@ -164,7 +142,8 @@ impl Store {
     }
 
     pub async fn db_stats(&self) -> Value {
-        self.maintenance
+        self.repos
+            .maintenance
             .db_stats()
             .await
             .unwrap_or_else(|_| json!({}))
@@ -172,6 +151,7 @@ impl Store {
 
     pub async fn recover_after_restart(&self) -> RpcResult<Value> {
         let interrupted = self
+            .repos
             .tasks
             .recover_after_restart_tx()
             .await
@@ -225,11 +205,15 @@ impl Store {
     }
 
     pub async fn meta_get(&self, key: &str) -> Option<String> {
-        self.meta.meta_get(key).await.ok().flatten()
+        self.repos.meta.meta_get(key).await.ok().flatten()
     }
 
     pub async fn meta_set(&self, key: &str, value: &str) -> RpcResult<()> {
-        self.meta.meta_set(key, value).await.map_err(RpcError::from)
+        self.repos
+            .meta
+            .meta_set(key, value)
+            .await
+            .map_err(RpcError::from)
     }
 
     pub async fn list_mcp_servers_raw(&self) -> Vec<crate::mcp::McpServerRecord> {
@@ -262,7 +246,8 @@ impl Store {
     }
 
     pub(crate) async fn list_local_trusted_task_ids(&self) -> Vec<String> {
-        self.meta
+        self.repos
+            .meta
             .list_local_trusted_task_ids()
             .await
             .unwrap_or_default()

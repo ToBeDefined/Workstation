@@ -45,6 +45,8 @@ bash scripts/run-demo.sh --stop   # 停止演示环境
 
 ## 文档
 
+- [文档总览](docs/README.md)：仓库全部现行规范、指南、架构与设计资产索引
+- [架构与工程约束规范](docs/standards/README.md)：服务端 Clean 分层、桌面端 Feature Slice MVI、四层 UI 控件库体系与代码准入红线
 - [使用指南](docs/guides/user-guide.md)：功能特性、安装运行、CLI、工作流 DAG 与移动验证
 - [开发与构建指南](docs/guides/development.md)：目录结构、测试与离线自验、命名约定
 - [本机安装与远程安全手册](docs/architecture/remote-security-and-macos-setup.md)：launchd 部署、远程 WSS/TLS 与鉴权

@@ -3,9 +3,9 @@
 > **日期**：2026-12-31  
 > **状态**：✅ 已实现并通过全量离线验证与真实 AppKit E2E 验证（2026-12-31）  
 > **HTML 设计稿 / 交互稿**：[`../design/workflow-studio-design.html`](../design/workflow-studio-design.html)（可点击/拖拽/连线/编辑/保存草稿/发布/回滚交互画布，`?selftest=1` 内置自检，已实测 31 组断言全过；`?embed=studio` 纯画布预览；[`预览 PNG`](../design/workflow-studio-prototype-preview.png)）  
-> **前置文档**：
-> - 动态 DAG 可行性设计：[`dynamic-workflow-design.md`](./dynamic-workflow-design.md)
-> - 核心链路审计：[`../qa/core-chain-and-workflow-audit.md`](../qa/core-chain-and-workflow-audit.md)
+> **前置与规范文档**：
+> - 后端分层与协议约束：[`../standards/01-backend-and-protocol-constraints.md`](../standards/01-backend-and-protocol-constraints.md)
+> - 桌面端 MVI 与切片约束：[`../standards/02-desktop-mvi-and-feature-slices.md`](../standards/02-desktop-mvi-and-feature-slices.md)
 > - 桌面实现架构：[`nsh-desktop-client-implementation.md`](./nsh-desktop-client-implementation.md)
 >
 > **目标**：让 Super-agent 的工作流不仅能「运行中临时加减节点」，还具备完整的**编排 → 保存草稿 → 预检 → 发布版本 → 复用实例化 → 在线应用 → 版本回溯**闭环；桌面端提供原生可视化编排面板（NSH 纯 Rust，零 WebView / 零 JS），并修复复查中发现的动态工作流活性与数据膨胀隐患。

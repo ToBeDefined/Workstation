@@ -324,6 +324,14 @@ not-a-crate-line
             )
             ag.check_guard3_views(root, baseline)
 
+    def test_studio_modal_children_inherit_presenter_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_views(root)
+            _write(root / "apps/desktop/src/views/studio_modals/child.rs", 'fn view() { banner.get().contains("x"); }')
+            with self.assertRaisesRegex(SystemExit, "branches banner visibility"):
+                ag.check_guard3_views(root, {"guard3_view_signal_mutations": {"modals.rs": 2}})
+
     def test_parse_rpc_arms_handles_single_and_multi_pattern_arms(self) -> None:
         sample = """
 fn dispatch(method: &str) {
@@ -443,6 +451,56 @@ fn dispatch(method: &str) {
                 ag.check_guard4_server(root, baseline)
             self.assertIn("lower 'workflow.rs' to 1", str(ctx.exception))
 
+    def test_budget01_enforces_500_production_lines_and_exempts_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            src = root / "native/crates/example/src"
+            _write(src / "ok.rs", "fn ok() {}\n" + "\n".join(f"// line {i}" for i in range(498)) + "\n")
+            _write(src / "tests.rs", "\n".join(f"fn t{i}() {{}}" for i in range(600)) + "\n")
+            _write(src / "tests/nested.rs", "\n".join(f"fn t{i}() {{}}" for i in range(600)) + "\n")
+            _write(
+                src / "with_tests.rs",
+                "\n".join(f"fn ok{i}() {{}}" for i in range(300))
+                + "\n#[cfg(test)]\nmod tests {\n"
+                + "\n".join(f"    fn t{i}() {{}}" for i in range(600))
+                + "\n}\n",
+            )
+            ag.check_file_budgets(root)
+
+            _write(src / "too_big.rs", "\n".join(f"fn f{i}() {{}}" for i in range(501)) + "\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_file_budgets(root)
+            self.assertIn("BUDGET-01", str(ctx.exception))
+
+    def test_guard4_rejects_raw_git_spawn_outside_tests(self) -> None:
+        baseline = {
+            "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+            "guard4_non_server_append_event": {"workflow.rs": 2},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            srv = root / "native/crates/workstation-server/src"
+            ag.check_guard4_server(root, baseline)
+
+            _write(
+                srv / "gitops/tests.rs",
+                'fn t() { let _ = Command::new("git"); }\n',
+            )
+            _write(
+                srv / "supervisor/mixed.rs",
+                'pub fn ok() {}\n#[cfg(test)]\nmod tests {\n    fn t() { let _ = tokio::process::Command::new("git"); }\n}\n',
+            )
+            ag.check_guard4_server(root, baseline)
+
+            _write(
+                srv / "supervisor/mixed.rs",
+                'pub fn bad() { let _ = Command::new( "git" ); }\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n',
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn('Command::new("git")', str(ctx.exception))
+
     def test_workstation_server_rusqlite_and_db_run_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -467,6 +525,36 @@ fn dispatch(method: &str) {
                 with self.assertRaises(SystemExit) as ctx:
                     ag.check_guard2_pure_sources(root)
                 self.assertIn(token, str(ctx.exception))
+
+    def test_guard4_follows_split_modules_and_resumes_after_test_items(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            baseline = {
+                "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+                "guard4_non_server_append_event": {"workflow.rs": 2},
+            }
+            child = root / "native/crates/workstation-server/src/workflow/handlers/nested.rs"
+            prefix = """#[cfg(test)]
+mod tests {
+    fn probe() { libc::kill(1, 0); }
+}
+#[cfg(test)]
+fn helper() {}
+"""
+            _write(child, prefix)
+            ag.check_guard4_server(root, baseline)
+            for token, reason in [
+                ('"task_done"', "hardcodes literal"),
+                ("rusqlite::Connection", "rusqlite"),
+                ("libc::kill(1, 0)", "libc::kill"),
+                ('"simctl"', "simctl"),
+                ("std::sync::Weak<crate::AppState>", "reverse callback"),
+            ]:
+                with self.subTest(token=token):
+                    _write(child, prefix + "fn production() { let _ = " + token + "; }")
+                    with self.assertRaisesRegex(SystemExit, reason):
+                        ag.check_guard4_server(root, baseline)
 
     def test_guard4_enforces_mobile_and_policy_extraction_boundaries(self) -> None:
         baseline = {
@@ -495,7 +583,7 @@ fn dispatch(method: &str) {
             (srv / "mobile/mod.rs").unlink()
             (srv / "mobile").rmdir()
 
-            # Direct libc::kill outside drivers.rs / verify.rs fails
+            # Direct libc::kill outside drivers/mod.rs / verify/runner.rs fails
             _write(srv / "extra.rs", "pub fn kill_it() { unsafe { libc::kill(1, 9); } }\n")
             with self.assertRaises(SystemExit) as ctx:
                 ag.check_guard4_server(root, baseline)

@@ -1,5 +1,5 @@
-// Re-export pure UI primitives, composites, and patterns from `workstation-ui-kit`.
-pub use workstation_ui_kit::{composites::*, patterns::*, primitives::*};
+// Re-export pure UI layout, primitives, composites, and patterns from `workstation-ui-kit`.
+pub use workstation_ui_kit::{composites::*, layout::*, patterns::*, primitives::*};
 
 use nsh_core::prelude::View;
 

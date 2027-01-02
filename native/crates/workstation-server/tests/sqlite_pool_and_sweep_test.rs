@@ -26,17 +26,20 @@ async fn make_test_state(dir: &std::path::Path) -> Arc<AppState> {
     };
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
     let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
-    Arc::new_cyclic(|weak| AppState {
-        config: cfg,
+    let gitlab = GitlabClient::from_env();
+    let workspace_roots_cache = Arc::new(workspace_roots_cache);
+    Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
+            &cfg,
+            &gitlab,
+            workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         )),
+        config: cfg,
         store,
         hub,
         supervisor,
-        gitlab: GitlabClient::from_env(),
+        gitlab,
         auth,
         workspace_roots_cache,
         started_at: now_ms(),
@@ -222,7 +225,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             task_id: Some(task.id.clone()),
             run_id: None,
             kind: "agent_message".into(),
-            payload: json!({}),
+            payload: json!({}).into(),
         })
         .collect();
     store.append_events_batch(batch, false).await.unwrap();

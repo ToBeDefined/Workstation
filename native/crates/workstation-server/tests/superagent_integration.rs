@@ -1042,7 +1042,7 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
         if i < 5 {
             for j in 0..1000 {
                 store
-                    .append_event(
+                    .record_domain_event(
                         Some(t.id.clone()),
                         None,
                         "bulk_probe",

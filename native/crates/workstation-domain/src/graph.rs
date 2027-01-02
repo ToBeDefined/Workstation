@@ -49,8 +49,11 @@ pub fn valid_node_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
 }
 
+/// The scheduler handles gates separately from executable nodes.
+pub const EXECUTABLE_NODE_KINDS: &[&str] = &["agent", "command", "mobile"];
+
 pub fn valid_node_kind(kind: &str) -> bool {
-    matches!(kind, "agent" | "command" | "mobile" | "gate")
+    kind == "gate" || EXECUTABLE_NODE_KINDS.contains(&kind)
 }
 
 pub fn dedup_strings(list: &[String]) -> Vec<String> {
@@ -292,8 +295,9 @@ pub fn validate_dag(spec: &WorkflowSpec) -> Result<(), String> {
         }
         if !valid_node_kind(&n.kind) {
             return Err(format!(
-                "节点 {} kind 必须是 agent/command/mobile/gate",
-                n.id
+                "节点 {} kind 必须是 {}/gate",
+                n.id,
+                EXECUTABLE_NODE_KINDS.join("/")
             ));
         }
         if let Some(t) = n.timeout_sec

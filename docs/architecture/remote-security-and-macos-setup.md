@@ -21,7 +21,7 @@ Workstation 的远程能力指：**非本机进程通过 TCP WebSocket（WS/WSS�
 
 ## 2. 当前代码已实现并测试的防线
 
-### 2.1 网络暴露最小化与 Fail-Closed 启动（`server.rs`、`main.rs`）
+### 2.1 网络暴露最小化与 Fail-Closed 启动（`server/`、`main.rs`）
 
 - **默认零 TCP 端口**：不带 `--wss-bind` 启动时，`workstation-server` 只监听 Unix Domain Socket，本机网络外部无法建立任何 TCP 连接。
 - **本地 socket 权限收紧**：启动时强制 `home` 目录权限为 `0700`、UDS socket 文件权限为 `0600`（仅本机同用户可连接）。
@@ -30,7 +30,7 @@ Workstation 的远程能力指：**非本机进程通过 TCP WebSocket（WS/WSS�
   2. 必须 `remote_enabled = true`（CLI 中显式传 `--wss-bind` 即视为启用远程；库调用默认 `false` 必须显式开启）。
   3. 拒绝非 loopback 明文 WS（`ws://0.0.0.0:...` 无证书必失败）。loopback 明文也受 `wss_plain_loopback` 开关约束（CLI 需显式 `--allow-plain-ws`，默认拒绝）。
 
-### 2.2 令牌存储、绑定与最小权限 Scope（`auth.rs`、`hub.rs`、`server.rs`）
+### 2.2 令牌存储、绑定与最小权限 Scope（`auth.rs`、`hub.rs`、`server/`）
 
 - **Token 不明文落库**：`auth_tokens` 表只存 `SHA-256(token)` 哈希、scope 列表、`principal_id`、过期时间 `expires_at`、撤销位 `revoked`、绑定的 JWK 公钥指纹 `jwk_thumbprint`。数据库文件泄露不会直接泄露可用 token。
 - **签发入口锁死在本地**：`auth.createToken` / `auth.createInvite` 强制检查 `auth.full`（仅本地 UDS 连接可调用）。远程连接即使拿着有效 token 也**永远无法自铸新 token 或扩大自己的 scope**（返回 `POLICY_DENIED`, `reasonCode: local_only`）。回归测试已验证通过 `bridge.subscribe` 间接调用 `auth.createToken` 同样被拒。

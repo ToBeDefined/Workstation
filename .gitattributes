@@ -6,5 +6,5 @@ docs/design/*.html linguist-vendored
 
 # Explicit language mapping for product source
 native/**/*.rs linguist-language=Rust
-apps/**/*.go linguist-language=Go
+apps/**/*.rs linguist-language=Rust
 clients/tern-plugin/**/*.luau linguist-language=Luau

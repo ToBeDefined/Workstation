@@ -29,7 +29,9 @@ use workstation_application::ports::{
     MobileRunPersistence, MobileShellRunner, MobileToolBins, PortFuture, ToolRawOutput,
 };
 use workstation_application::{AppError, BoxFuture, Clock};
-use workstation_protocol::{DeviceLease, MobileRunResult};
+use workstation_protocol::{
+    DeviceLease, MobileRunEvidence, MobileRunResult, MobileVerifyCompletedEvent,
+};
 
 // ---------------------------------------------------------------------------
 // Manual test fakes (zero external mocking crates, zero real sleeps)
@@ -346,7 +348,7 @@ impl MobileRunPersistence for FakeMobileStore {
     fn insert_mobile_run<'a>(
         &'a self,
         run: &'a MobileRunResult,
-        _evidence: &'a Value,
+        _evidence: &'a MobileRunEvidence,
     ) -> BoxFuture<'a, ()> {
         self.runs.lock().push(run.clone());
         Box::pin(std::future::ready(Ok(())))
@@ -357,7 +359,7 @@ impl MobileRunPersistence for FakeMobileStore {
         _task_id: Option<String>,
         _run_id: Option<String>,
         _kind: &'a str,
-        _payload: Value,
+        _payload: MobileVerifyCompletedEvent,
     ) -> BoxFuture<'a, ()> {
         Box::pin(std::future::ready(Ok(())))
     }

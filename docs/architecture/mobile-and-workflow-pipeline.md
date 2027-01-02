@@ -1,7 +1,7 @@
 # 移动端一体化验证流水线与声明式 DAG 工作流设计（已实现并真机验证）
 
 > **生效日期**：2026-12-30  
-> **代码位置**：`native/crates/workstation-server/src/mobile.rs`、`native/crates/workstation-server/src/workflow.rs`；App 侧对应 `apps/desktop/internal/views/mobile.go` 与 `detail.go`（移动证据子标签）。  
+> **代码位置**：`native/crates/workstation-infrastructure/src/mobile/`、`native/crates/workstation-server/src/workflow.rs`（及 `workflow/`）；桌面客户端对应 `apps/desktop/src/views/pool_mobile.rs` 与 `apps/desktop/src/state/mobile_pool.rs`。  
 > **验证方式**：离线确定性假工具链集成测试 + 本机真实 iOS 模拟器与真实 `-no-window` Android 模拟器端到端验证（`scripts/verify-live-mobile.sh`）。
 
 ---
@@ -195,10 +195,10 @@ App 界面还提供一个简洁的中文/英文行式 DSL 便于快速手写步�
 
 真实模拟器运行前后的截图与完整 JSON 结果已归档在仓库内供直接查看（相对本文件的路径）：
 
-- iOS 初始 `WORKSTATION_IOS_READY_42`：[`../design/evidence/live-mobile-2026-12-30/ios-screenshot-0.png`](../design/evidence/live-mobile-2026-12-30/ios-screenshot-0.png)
-- iOS 点击后变绿 `WORKSTATION_IOS_TAPPED_OK`：[`../design/evidence/live-mobile-2026-12-30/ios-screenshot-1.png`](../design/evidence/live-mobile-2026-12-30/ios-screenshot-1.png)
-- Android 初始 `WORKSTATION_ANDROID_READY`：[`../design/evidence/live-mobile-2026-12-30/android-screenshot-0.png`](../design/evidence/live-mobile-2026-12-30/android-screenshot-0.png)
-- Android 点击后变绿 `WORKSTATION_ANDROID_TAPPED_OK`：[`../design/evidence/live-mobile-2026-12-30/android-screenshot-1.png`](../design/evidence/live-mobile-2026-12-30/android-screenshot-1.png)
+- iOS 初始 `WORKSTATION_IOS_READY_42`：[`../screenshots/mobile-live/ios-screenshot-0.png`](../screenshots/mobile-live/ios-screenshot-0.png)
+- iOS 点击后变绿 `WORKSTATION_IOS_TAPPED_OK`：[`../screenshots/mobile-live/ios-screenshot-1.png`](../screenshots/mobile-live/ios-screenshot-1.png)
+- Android 初始 `WORKSTATION_ANDROID_READY`：[`../screenshots/mobile-live/android-screenshot-0.png`](../screenshots/mobile-live/android-screenshot-0.png)
+- Android 点击后变绿 `WORKSTATION_ANDROID_TAPPED_OK`：[`../screenshots/mobile-live/android-screenshot-1.png`](../screenshots/mobile-live/android-screenshot-1.png)
 - JSON 原始结果：同目录下 `ios-verify-result.json` 与 `android-verify-result.json`。
 
 ### 7.2 确定性集成测试（纳入 `make verify` / `scripts/verify.sh`）

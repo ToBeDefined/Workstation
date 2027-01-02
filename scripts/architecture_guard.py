@@ -551,7 +551,7 @@ def check_guard3_views(
     studio_view_files = sorted(studio_view_dir.rglob("*.rs"))
     if not studio_view_files:
         raise SystemExit(f"ARCH_GUARD_FAIL: no .rs files found in {studio_view_dir}")
-    pure_view_files = studio_view_files + [views / "studio_modals.rs"]
+    pure_view_files = studio_view_files + [views / "studio_modals.rs"] + sorted((views / "studio_modals").rglob("*.rs"))
     pure_view_set = set(pure_view_files)
 
     for f in pure_view_files:
@@ -745,6 +745,37 @@ def _rs_files(path: pathlib.Path) -> list[pathlib.Path]:
     return [path]
 
 
+def _without_test_modules(source: str) -> str:
+    """Skip only rustfmt-style test modules, never the rest of a mixed file."""
+    return re.sub(r"(?ms)^#\[cfg\(test\)\]\s*mod \w+ \{\n.*?^\}$", "", source)
+
+
+FILE_BUDGET_MAX_LINES = 500
+
+
+def check_file_budgets(repo: pathlib.Path) -> None:
+    """BUDGET-01: production .rs files under src/ stay <= 500 non-test-module lines."""
+    src_roots = (
+        sorted(repo.glob("native/crates/*/src"))
+        + sorted(repo.glob("apps/desktop/crates/*/src"))
+        + sorted(repo.glob("apps/desktop/src"))
+    )
+    for src_root in src_roots:
+        if not src_root.is_dir():
+            continue
+        for f in sorted(src_root.rglob("*.rs")):
+            if f.name == "tests.rs" or "tests" in f.relative_to(src_root).parts[:-1]:
+                continue
+            prod_txt = _without_test_modules(f.read_text(encoding="utf-8"))
+            n = len(prod_txt.splitlines())
+            if n > FILE_BUDGET_MAX_LINES:
+                raise SystemExit(
+                    f"ARCH_GUARD_FAIL: {f.relative_to(repo)} has {n} production lines "
+                    f"(> {FILE_BUDGET_MAX_LINES} BUDGET-01 limit); split into cohesive submodules "
+                    "(unit tests belong in tests.rs or #[cfg(test)] mod blocks)"
+                )
+
+
 def check_guard4_server(
     repo: pathlib.Path,
     baseline: dict[str, dict[str, int]],
@@ -753,7 +784,11 @@ def check_guard4_server(
 ) -> None:
     srv = repo / "native/crates/workstation-server/src"
 
-    for rel in ("server", "workflow.rs", "supervisor", "store"):
+    workflow_sources = ["workflow.rs"]
+    if (srv / "workflow").is_dir():
+        workflow_sources.append("workflow")
+    guarded_sources = ("server", *workflow_sources, "supervisor", "store")
+    for rel in guarded_sources:
         for f in _rs_files(srv / rel):
             txt = f.read_text(encoding="utf-8")
             if '"task_done"' in txt:
@@ -776,12 +811,17 @@ def check_guard4_server(
                 "(RPC transport must delegate to Store/AppService)"
             )
 
-    allowed_infra_files = {"app_runtime.rs", "db.rs", "store/mod.rs"}
+    allowed_infra_files = {"app_runtime/mod.rs", "db.rs", "store/mod.rs"}
     non_server_append_event: dict[str, int] = {}
     server_dir = srv / "server"
     for f in sorted(srv.rglob("*.rs")):
         rel = str(f.relative_to(srv))
         txt = f.read_text(encoding="utf-8")
+        if re.search(r"\bWeak\s*<\s*(?:\w+::)*AppState\s*>", txt):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: {rel} holds Weak<AppState> "
+                "(inject the required dependencies instead of a reverse callback)"
+            )
         if "workstation_infrastructure" in txt and rel not in allowed_infra_files:
             raise SystemExit(
                 f"ARCH_GUARD_FAIL: {rel} imports workstation_infrastructure directly "
@@ -819,19 +859,33 @@ def check_guard4_server(
                 "of workstation_application::policy"
             )
 
-    allowed_libc_kill_files = {"drivers.rs", "verify.rs"}
+    allowed_libc_kill_files = {"drivers/mod.rs", "verify/runner.rs"}
     for f in sorted(srv.rglob("*.rs")):
         rel = str(f.relative_to(srv))
-        prod_txt = f.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
-        if "libc::kill" in prod_txt and rel not in allowed_libc_kill_files:
+        prod_txt = _without_test_modules(f.read_text(encoding="utf-8"))
+        if (
+            "libc::kill" in prod_txt
+            and rel not in allowed_libc_kill_files
+            and f.name != "tests.rs"
+            and "tests" not in f.relative_to(srv).parts[:-1]
+        ):
             raise SystemExit(
                 f"ARCH_GUARD_FAIL: {rel} calls libc::kill directly in production code "
                 "(process-group teardown for mobile belongs in workstation-infrastructure)"
             )
+        if (
+            f.name != "tests.rs"
+            and "tests" not in f.relative_to(srv).parts[:-1]
+            and re.search(r'Command::new\(\s*"git"\s*\)', prod_txt)
+        ):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: {rel} spawns git via Command::new(\"git\") in production code "
+                "(build git subprocesses through workstation-git-cmd HardenedGitCommand)"
+            )
 
-    for mobile_cli_rel in ("server", "supervisor", "workflow.rs", "store"):
+    for mobile_cli_rel in guarded_sources:
         for f in _rs_files(srv / mobile_cli_rel):
-            prod_txt = f.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+            prod_txt = _without_test_modules(f.read_text(encoding="utf-8"))
             for forbidden in ("uiautomator", "baguette", "simctl"):
                 if forbidden in prod_txt:
                     raise SystemExit(
@@ -893,7 +947,7 @@ def check_guard4_server(
         raise SystemExit("\n".join(arm_ratchet_errors))
 
     # Offloaded orchestration & store modules must not re-introduce direct rusqlite usage
-    for pure_rel in ("supervisor", "workflow.rs", "store/events.rs", "store/checkpoints.rs", "store/policy_rules.rs"):
+    for pure_rel in ("supervisor", *workflow_sources, "store/events.rs", "store/checkpoints.rs", "store/policy_rules.rs"):
         for pure_file in _rs_files(srv / pure_rel):
             if "rusqlite" in pure_file.read_text(encoding="utf-8"):
                 raise SystemExit(
@@ -931,7 +985,12 @@ def check_guard4_server(
     for needle in ("StudioIntent::SaveDraft", "StudioIntent::Apply", "StudioEvent::Intent(StudioIntent::SaveLayout)"):
         if needle not in ws:
             raise SystemExit(f"ARCH_GUARD_FAIL: desktop Studio state not wired through Reducer intent {needle}")
-    core_reducer = (repo / "apps/desktop/crates/workstation-desktop-core/src/reducer.rs").read_text(encoding="utf-8")
+    core_reducer_rs = repo / "apps/desktop/crates/workstation-desktop-core/src/reducer.rs"
+    core_reducer_parts = [core_reducer_rs.read_text(encoding="utf-8")] if core_reducer_rs.is_file() else []
+    core_reducer_dir = repo / "apps/desktop/crates/workstation-desktop-core/src/reducer"
+    if core_reducer_dir.is_dir():
+        core_reducer_parts.extend(f.read_text(encoding="utf-8") for f in sorted(core_reducer_dir.rglob("*.rs")))
+    core_reducer = "\n".join(core_reducer_parts)
     if "merge3_specs_with_resolutions" not in core_reducer or "sent_local_rev" not in core_reducer:
         raise SystemExit(
             "ARCH_GUARD_FAIL: workstation-desktop-core reducer must perform merge3 and sent_local_rev checks"
@@ -947,6 +1006,8 @@ def check_guard4_server(
         "workstation_infrastructure isolated, zero literal task_done, DomainError downcast, "
         "retryable=false default, Reducer save/apply/merge wiring"
     )
+    check_file_budgets(repo)
+    print("  OK: BUDGET-01 all src/ production .rs files <= 500 non-test lines")
 
 
 def main(argv: list[str] | None = None) -> int:

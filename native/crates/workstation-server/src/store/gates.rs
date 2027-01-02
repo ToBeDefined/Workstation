@@ -31,6 +31,7 @@ impl Store {
             idempotency_key,
         };
         let (g, deduped, updated_waiting_gate) = self
+            .repos
             .gates
             .create_gate(input)
             .await
@@ -49,7 +50,8 @@ impl Store {
         &self,
         req: &GateResolveRequest,
     ) -> RpcResult<(GateRecord, bool)> {
-        self.gates
+        self.repos
+            .gates
             .resolve_gate_with_transition(req.clone())
             .await
             .map_err(RpcError::from)
@@ -59,25 +61,34 @@ impl Store {
         &self,
         gate_id: &str,
     ) -> RpcResult<Option<GateRecord>> {
-        self.gates
+        self.repos
+            .gates
             .cancel_gate_from_driver(gate_id)
             .await
             .map_err(RpcError::from)
     }
 
     pub async fn get_gate_note(&self, gate_id: &str) -> Option<String> {
-        self.gates.get_gate_note(gate_id).await.ok().flatten()
+        self.repos.gates.get_gate_note(gate_id).await.ok().flatten()
     }
 
     pub async fn get_gate(&self, gate_id: &str) -> RpcResult<Option<GateRecord>> {
-        self.gates.get_gate(gate_id).await.map_err(RpcError::from)
+        self.repos
+            .gates
+            .get_gate(gate_id)
+            .await
+            .map_err(RpcError::from)
     }
 
-    pub(crate) async fn get_gate_context(&self, gate_id: &str) -> Value {
-        self.gates
+    pub(crate) async fn get_gate_context(
+        &self,
+        gate_id: &str,
+    ) -> workstation_application::ports::GateContext {
+        self.repos
+            .gates
             .get_gate_context(gate_id)
             .await
-            .unwrap_or_else(|_| serde_json::json!({}))
+            .unwrap_or_default()
     }
 
     pub async fn list_gates(
@@ -86,7 +97,8 @@ impl Store {
         task_id: Option<String>,
         limit: i64,
     ) -> RpcResult<Vec<GateRecord>> {
-        self.gates
+        self.repos
+            .gates
             .list_gates(status, task_id, limit)
             .await
             .map_err(RpcError::from)
@@ -104,7 +116,8 @@ impl Store {
         mode: &str,
         attachments: &[PromptAttachment],
     ) -> RpcResult<String> {
-        self.gates
+        self.repos
+            .gates
             .enqueue_steer_with_attachments(task_id, text, mode, attachments.to_vec())
             .await
             .map_err(RpcError::from)
@@ -125,7 +138,8 @@ impl Store {
         task_id: &str,
         limit: i64,
     ) -> RpcResult<Vec<QueuedSteerItem>> {
-        self.gates
+        self.repos
+            .gates
             .drain_queued_steer_items(task_id, limit)
             .await
             .map_err(RpcError::from)
@@ -147,21 +161,24 @@ impl Store {
     }
 
     pub async fn peek_queued_steer_items(&self, task_id: &str, limit: i64) -> Vec<QueuedSteerItem> {
-        self.gates
+        self.repos
+            .gates
             .peek_queued_steer_items(task_id, limit)
             .await
             .unwrap_or_default()
     }
 
     pub(crate) async fn consume_steer_ids(&self, ids: &[String]) -> RpcResult<usize> {
-        self.gates
+        self.repos
+            .gates
             .consume_steer_ids(ids.to_vec())
             .await
             .map_err(RpcError::from)
     }
 
     pub(crate) async fn mark_gates_consumed(&self, ids: &[String]) -> RpcResult<()> {
-        self.gates
+        self.repos
+            .gates
             .mark_gates_consumed(ids.to_vec())
             .await
             .map_err(RpcError::from)
@@ -173,7 +190,8 @@ impl Store {
         kinds: &[&str],
     ) -> Vec<(GateRecord, Value)> {
         let kinds_owned: Vec<String> = kinds.iter().map(|s| (*s).to_string()).collect();
-        self.gates
+        self.repos
+            .gates
             .list_unconsumed_resolved_gates(task_id, kinds_owned)
             .await
             .unwrap_or_default()
@@ -183,7 +201,8 @@ impl Store {
         &self,
         task_id: &str,
     ) -> std::collections::HashSet<String> {
-        self.gates
+        self.repos
+            .gates
             .open_workflow_gate_node_ids(task_id)
             .await
             .unwrap_or_default()
@@ -191,11 +210,16 @@ impl Store {
 
     #[cfg(test)]
     pub(crate) async fn has_open_gates(&self, task_id: &str) -> bool {
-        self.gates.has_open_gates(task_id).await.unwrap_or(false)
+        self.repos
+            .gates
+            .has_open_gates(task_id)
+            .await
+            .unwrap_or(false)
     }
 
     pub(crate) async fn last_workflow_budget_gate_base(&self, task_id: &str) -> Option<f64> {
-        self.gates
+        self.repos
+            .gates
             .last_workflow_budget_gate_base(task_id)
             .await
             .ok()
@@ -207,7 +231,8 @@ impl Store {
         task_id: &str,
         reason: &str,
     ) -> RpcResult<usize> {
-        self.gates
+        self.repos
+            .gates
             .cancel_open_workflow_gates(task_id, reason)
             .await
             .map_err(RpcError::from)
@@ -215,7 +240,11 @@ impl Store {
 
     #[cfg(test)]
     pub(crate) async fn queued_steer_count(&self, task_id: &str) -> i64 {
-        self.gates.queued_steer_count(task_id).await.unwrap_or(0)
+        self.repos
+            .gates
+            .queued_steer_count(task_id)
+            .await
+            .unwrap_or(0)
     }
 }
 
@@ -636,9 +665,13 @@ mod tests {
             .await
             .unwrap();
 
-        // get_gate_context returns stored JSON and defaults to {} for unknown ID
-        assert_eq!(store.get_gate_context(&g1.id).await, ctx_1);
-        assert_eq!(store.get_gate_context("gate_missing").await, json!({}));
+        let ctx = store.get_gate_context(&g1.id).await;
+        assert_eq!(ctx.node_id.as_deref(), Some("n1"));
+        assert_eq!(ctx.reason.as_deref(), Some("approval"));
+        assert_eq!(
+            store.get_gate_context("gate_missing").await,
+            Default::default()
+        );
 
         // Resolve g1, g2, g_other_kind, and g_task_b
         for (gid, choice) in [

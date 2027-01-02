@@ -1,7 +1,7 @@
 # 线协议、订阅游标与 RPC 契约（现行 workstation-server）
 
 > **生效日期**：2026-12-30  
-> **单一事实源**：Rust 类型定义 `native/crates/workstation-server/src/types.rs` 中的 `serde` 结构体（`#[serde(rename_all = "camelCase")]`）与 `server.rs::invoke_method` 分发器。  
+> **单一事实源**：`native/crates/workstation-protocol/`、`native/crates/workstation-server/src/types.rs` 与 `native/crates/workstation-server/src/server/` 路由分发器（架构约束见 [`../standards/01-backend-and-protocol-constraints.md`](../standards/01-backend-and-protocol-constraints.md)）。  
 > **Schema 导出**：执行 `native/target/debug/workstation-server schema`（或 RPC `system.schemas`）输出由 `schemars` 从 Rust 类型自动生成的 JSON Schema，已导出至 `contracts/workstation-server-schemas.json`（`scripts/verify.sh` 每次验证自动刷新并校验包含 ≥15 个 Schema）。当前导出的 15 个核心类型：`taskRecord`、`runRecord`、`hypothesisRecord`、`decisionRecord`、`workUnitRecord`、`verificationRecord`、`gateRecord`、`poolSlot`、`deviceLease`、`eventEnvelope`、`diffFileEntry`、`capsulePreview`、`launchRequest`、`promptSubmitRequest`、`gateResolveRequest`。
 
 ---
@@ -18,7 +18,7 @@
 ### 1.2 WebSocket / WSS（可选远程接入）
 
 - 只有启动参数 `--wss-bind <addr:port>` 显式指定时才开启 TCP 监听（默认完全关闭，仅监听 UDS）。
-- **监听 fail-closed 规则**（`server.rs` 强制检查，已有回归测试覆盖）：
+- **监听 fail-closed 规则**（`server/` 强制检查，已有回归测试覆盖）：
   - 非 loopback 地址（非 `127.0.0.1:` / `[::1]:` / `localhost:`）：必须提供 `--tls-cert` 与 `--tls-key` **且** `remote_enabled == true`（CLI 传 `--wss-bind` 即视为显式启用远程），否则 `start_server` 直接返回错误拒绝启动。
   - loopback 明文 WS：库调用默认 `wss_plain_loopback` 需显式开启；CLI `workstation-server serve` 只有显式传 `--allow-plain-ws` 才允许 loopback 无 TLS（仅本地联调用途），生产远程必须使用 TLS（rustls + ring，TLS1.2/1.3）。
 - HTTP Upgrade 握手超时 10 秒；握手阶段不依赖自定义 Header 携带凭证（兼容标准 WS 客户端），**升级成功后必须先发送 `auth.login` 消息鉴权**：
@@ -31,7 +31,7 @@
 { "id": "req-1", "method": "workstation.overview", "params": { "limit": 50 } }
 ```
 - 兼容字段别名：方法名也接受 `cmd`；参数也接受 `data`（默认 `{}`）。
-- `id` 由客户端生成（字符串或数字），响应原样带回；同一连接内多个 RPC 并发处理（每个请求独立 `tokio::spawn`），响应可能乱序返回，客户端须按 `id` 匹配（Go `rpc.Client`、Rust `RpcPipe` 均已实现 pending map）。
+- `id` 由客户端生成（字符串或数字），响应原样带回；同一连接内多个 RPC 并发处理（每个请求独立 `tokio::spawn`），响应可能乱序返回，客户端须按 `id` 匹配（桌面 NSH `RpcTransport`、Rust `RpcPipe` 均已实现 pending map）。
 
 成功响应：
 ```json

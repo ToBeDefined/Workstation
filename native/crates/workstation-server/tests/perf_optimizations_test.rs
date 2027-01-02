@@ -475,13 +475,15 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
         ..Default::default()
     };
     let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
-    let state = Arc::new_cyclic(|weak| AppState {
-        config: cfg,
+    let workspace_roots_cache = Arc::new(workspace_roots_cache);
+    let state = Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
+            &cfg,
+            &gitlab,
+            workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         )),
+        config: cfg,
         store: store.clone(),
         hub,
         supervisor: supervisor.clone(),
@@ -729,13 +731,15 @@ async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publ
     };
     let workspace_roots_cache = WorkspaceRootsCache::new(&cfg);
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-    let state = Arc::new_cyclic(|weak| AppState {
-        config: cfg,
+    let workspace_roots_cache = Arc::new(workspace_roots_cache);
+    let state = Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
+            &cfg,
+            &gitlab,
+            workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         )),
+        config: cfg,
         store: store.clone(),
         hub: hub.clone(),
         supervisor,
@@ -854,7 +858,7 @@ async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publ
         .list_workflow_graph_history(&task_id, 10)
         .await
         .unwrap();
-    assert_eq!(history["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(history.versions.len(), 1);
     let tpl_after = invoke_method(
         &state,
         "workflow.getTemplate",
@@ -922,13 +926,15 @@ async fn workflow_launch_64_nodes_10_criteria_latency_benchmark_20_iters() {
     };
     let workspace_roots_cache = WorkspaceRootsCache::new(&cfg);
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-    let state = Arc::new_cyclic(|weak| AppState {
-        config: cfg,
+    let workspace_roots_cache = Arc::new(workspace_roots_cache);
+    let state = Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
+            &cfg,
+            &gitlab,
+            workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         )),
+        config: cfg,
         store: store.clone(),
         hub,
         supervisor,

@@ -293,7 +293,7 @@ fn studio_drag_guards_subgrid_moves_defers_commit_and_preserves_undo_redo() {
     }
     // Simulate a due autosave timer while drag is active; tick_workflow_studio must NOT fire it.
     let (rev_mid_drag, dirty_mid_drag, modal_epoch_mid, pos_mid_drag) = on_engine(&mut app, |st| {
-        st.infra.studio_autosave_due_ms.store(1, Ordering::SeqCst);
+        st.infra.studio.autosave_due_ms.store(1, Ordering::SeqCst);
         st.tick_workflow_studio();
         (
             st.wf_studio.studio_core.lock().unwrap().local_revision,
@@ -707,7 +707,7 @@ fn studio_inspector_typing_50_nodes_decouples_canvas_and_debounces_validation() 
     let (dirty_after_insp, val_due_after_insp) = on_engine(&mut app, |st| {
         (
             st.wf_studio.graph_dirty.get_untracked(),
-            st.infra.studio_local_val_due_ms.load(Ordering::SeqCst),
+            st.infra.studio.local_val_due_ms.load(Ordering::SeqCst),
         )
     });
 
@@ -792,7 +792,7 @@ fn studio_inspector_typing_50_nodes_decouples_canvas_and_debounces_validation() 
     // 3. Flushing pending debounced validation on node switch runs validation synchronously.
     let val_due_after_switch = on_engine(&mut app, |st| {
         st.studio_select_node_silent("n01");
-        st.infra.studio_local_val_due_ms.load(Ordering::SeqCst)
+        st.infra.studio.local_val_due_ms.load(Ordering::SeqCst)
     });
     assert_eq!(
         val_due_after_switch, 0,

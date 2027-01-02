@@ -1341,7 +1341,7 @@ fn mobile_screenshot_off_thread_decode_cache_and_stale_guard() {
     });
     run_on_perf(&mut app, move |st| {
         st.infra.transport.lock().unwrap().replace(tr);
-        st.infra.shot_path_cache.lock().unwrap().clear();
+        st.infra.screenshots.paths.lock().unwrap().clear();
         st.mobile.mobile_shot_uri.set(String::new());
     });
 
@@ -1382,7 +1382,7 @@ fn mobile_screenshot_off_thread_decode_cache_and_stale_guard() {
     // 3. Clearing memory cache still hits disk cache and skips std::fs::write (mtime unchanged).
     std::thread::sleep(Duration::from_millis(20));
     run_on_perf(&mut app, |st| {
-        st.infra.shot_path_cache.lock().unwrap().clear();
+        st.infra.screenshots.paths.lock().unwrap().clear();
         st.mobile.mobile_shot_uri.set(String::new());
         st.select_mobile_shot("shots/big.png");
     });
@@ -1424,7 +1424,7 @@ fn mobile_screenshot_off_thread_decode_cache_and_stale_guard() {
     // 6. Missing transport preserves BRIDGE_UNAVAILABLE error code and exact notice.
     run_on_perf(&mut app, |st| {
         st.infra.transport.lock().unwrap().take();
-        st.infra.shot_path_cache.lock().unwrap().clear();
+        st.infra.screenshots.paths.lock().unwrap().clear();
         st.conn.notice.set(String::new());
         st.select_mobile_shot("shots/uncached.png");
     });

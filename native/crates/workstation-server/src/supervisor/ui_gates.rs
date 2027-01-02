@@ -23,9 +23,8 @@ impl Supervisor {
     ) {
         state
             .store
-            .append_event(Some(task_id.to_string()), None, kind, payload)
-            .await
-            .ok();
+            .record_task_event(task_id, None, kind, payload)
+            .await;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1072,8 +1071,8 @@ mod tests {
         let gate = wait_for_open_gate(&state, &task.id).await;
         assert!(!gate.summary.contains("do-not-echo"));
         let gctx = state.store.get_gate_context(&gate.id).await;
-        assert_eq!(gctx["isSecret"], json!(true));
-        assert!(gctx.get("prefill").is_none());
+        assert!(gctx.is_secret);
+        assert!(!gctx.has_prefill);
         supervisor.store_ephemeral_secret_input(&gate.id, "super-secret-value".into());
         resolve_and_notify(&state, &supervisor, &gate.id, "submit", None).await;
         h.await.unwrap();

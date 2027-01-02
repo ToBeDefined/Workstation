@@ -1,5 +1,47 @@
 pub const TASK_DONE_KIND: &str = "task_done";
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct OutboxPayload(pub Value);
+
+impl OutboxPayload {
+    pub fn as_value(&self) -> &Value {
+        &self.0
+    }
+
+    pub fn to_value(&self) -> Value {
+        self.0.clone()
+    }
+
+    pub fn into_value(self) -> Value {
+        self.0
+    }
+}
+
+impl From<Value> for OutboxPayload {
+    fn from(value: Value) -> Self {
+        Self(value)
+    }
+}
+
+impl From<OutboxPayload> for Value {
+    fn from(payload: OutboxPayload) -> Self {
+        payload.0
+    }
+}
+
+impl PartialEq<Value> for OutboxPayload {
+    fn eq(&self, other: &Value) -> bool {
+        &self.0 == other
+    }
+}
+
+impl PartialEq<OutboxPayload> for Value {
+    fn eq(&self, other: &OutboxPayload) -> bool {
+        self == &other.0
+    }
+}
+
 pub fn default_event_schema_version() -> i64 {
     1
 }
@@ -76,6 +118,26 @@ impl TaskDonePayload {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn outbox_payload_roundtrips_arbitrary_json_losslessly() {
+        let samples = [
+            json!({"a": 1, "nested": {"b": [true, null, "x"]}, "c": 1.5}),
+            json!([]),
+            json!("plain"),
+            json!(42),
+            Value::Null,
+        ];
+        for sample in samples {
+            let payload = OutboxPayload::from(sample.clone());
+            assert_eq!(serde_json::to_value(&payload).unwrap(), sample);
+            let encoded = serde_json::to_string(&payload).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&encoded).unwrap(), sample);
+            assert_eq!(payload.as_value(), &sample);
+            assert_eq!(payload.to_value(), sample);
+            assert_eq!(Value::from(payload), sample);
+        }
+    }
 
     #[test]
     fn event_envelope_defaults_schema_version_to_one_when_omitted() {

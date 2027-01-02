@@ -70,6 +70,7 @@ impl AuthManager {
         let jkt = jwk.as_ref().map(jwk_thumbprint);
         let token_c = token.clone();
         self.store
+            .repos
             .auth
             .insert_token(&token_hash, principal_id, scopes.clone(), kind, exp, jkt)
             .await
@@ -82,6 +83,7 @@ impl AuthManager {
     pub async fn verify_token(&self, token: &str) -> Option<VerifiedToken> {
         let h = sha256_hex(token.as_bytes());
         self.store
+            .repos
             .auth
             .verify_token(&h)
             .await
@@ -166,7 +168,13 @@ impl AuthManager {
             return Err("invalid jti".into());
         }
 
-        let inserted = self.store.auth.record_dpop_jti(jti).await.unwrap_or(false);
+        let inserted = self
+            .store
+            .repos
+            .auth
+            .record_dpop_jti(jti)
+            .await
+            .unwrap_or(false);
         if !inserted {
             return Err("dpop replay detected (jti already seen)".into());
         }
@@ -223,6 +231,7 @@ impl AuthManager {
             };
             return self
                 .store
+                .repos
                 .auth
                 .record_totp_counter(scope_key, ctr_i64)
                 .await

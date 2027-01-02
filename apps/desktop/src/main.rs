@@ -40,10 +40,31 @@ fn main() -> std::process::ExitCode {
     }
 
     workstation_desktop::theme::init_from_storage();
-    unsafe { std::env::set_var("WORKSTATION_CORE_SOCKET", &socket) };
 
     let fps = args.iter().any(|a| a == "--fps") || std::env::var("NSH_FPS").as_deref() == Ok("1");
     let background = args.iter().any(|a| a == "--background");
+
+    if args.iter().any(|a| a == "--ui-gallery") {
+        return platform::run_app(
+            platform::AppSource::Rust(platform::Root::of::<workstation_desktop::UiGalleryApp>()),
+            platform::AppOptions {
+                app_id: "dev.workstation.superagent".to_owned(),
+                title: "Workstation UI Gallery".to_owned(),
+                icon: resolve_app_icon(),
+                size: (1280, 900),
+                fps,
+                background,
+                appearance: if workstation_desktop::theme::current().is_light {
+                    platform::Appearance::Light
+                } else {
+                    platform::Appearance::Dark
+                },
+                ..Default::default()
+            },
+        );
+    }
+
+    unsafe { std::env::set_var("WORKSTATION_CORE_SOCKET", &socket) };
 
     platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<workstation_desktop::App>()),

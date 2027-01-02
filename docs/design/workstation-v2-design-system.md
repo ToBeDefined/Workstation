@@ -478,4 +478,4 @@ bash scripts/verify.sh                                                  # 全仓
 
 ## 9. 与历史设计稿的关系
 
-`docs/design/` 下早期文件（`index.html` 及 `assets/js` 的 TS/Tern 流程稿、`ui-gallery.html` / `ui-previews/` / `task-first-ui-design.md` / `mygo-native-ui-design-system.md` 的 MyGo 时代界面稿）均保留作历史演进档案，顶部已添加指向本规范的提示。当前实现请以本篇、`workstation-v2-ui-design.html`、`workstation-v2-interactive.html` 及 `docs/screenshots/nsh/` 原生实拍为准。
+早期 TS/Tern 流程稿与 MyGo 时代界面稿已从工作树清理（保留于 Git 提交历史）。当前视觉实现请以本篇、`workstation-v2-ui-design.html`、`workstation-v2-interactive.html` 及 `docs/screenshots/nsh/` 原生实拍为准；工程侧设计令牌与控件库约束规范见 [`../standards/03-ui-design-system-and-component-kit.md`](../standards/03-ui-design-system-and-component-kit.md)。

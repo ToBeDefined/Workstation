@@ -11,6 +11,8 @@ pub mod meta;
 pub mod mobile;
 pub mod outbox;
 pub mod policy_rules;
+mod repositories;
+pub use repositories::SqliteRepositories;
 pub mod tasks;
 pub mod templates;
 pub mod uow;

@@ -79,6 +79,41 @@ use views::shell::app_shell;
 #[native_module("app/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
+    registry.register::<UiGalleryApp>();
+}
+
+#[component]
+pub fn UiGalleryApp() -> impl IntoElement {
+    theme::init_from_storage();
+    theme::apply_active_theme();
+    let theme_id = signal(theme::active_id().to_string());
+    let theme_epoch = signal(0u64);
+
+    let mut tb = TitleBarOptions::default();
+    tb.style = TitleBarStyle::Hidden;
+    tb.height = Some(px(46.0));
+    let mut wa = WindowAttributes::default();
+    wa.title_bar = Some(tb);
+
+    app_window()
+        .id("ui-gallery")
+        .attributes(wa)
+        .content(move || {
+            view().w_full().h_full().child(each(
+                move || vec![theme_epoch.get()],
+                |e: &u64| e.to_string(),
+                move |_e: ReadSignal<u64>, _i: ReadSignal<usize>| -> AnyElement {
+                    let tid_ro = theme_id.read_only();
+                    workstation_ui_kit::gallery::ui_gallery_view(tid_ro, move |next_id| {
+                        if theme::set_active_by_id(&next_id) {
+                            theme_id.set(next_id);
+                            theme_epoch.update(|n| *n += 1);
+                        }
+                    })
+                    .into_element()
+                },
+            ))
+        })
 }
 
 #[component]

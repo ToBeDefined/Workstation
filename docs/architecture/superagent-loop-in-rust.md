@@ -1,7 +1,7 @@
 # Rust Super-agent 自主闭环设计（Supervisor 状态机与自修复机制）
 
 > **生效日期**：2026-12-30  
-> **实现位置**：`native/crates/workstation-server/src/supervisor.rs`（闭环与插话/门禁处理）、`verify.rs`（独立验收与防篡改）、`policy.rs` + `cmd-guard`（权限策略）、`capsule.rs`（跨 Harness 胶囊）、`workspace.rs`（工作区隔离与租约）。  
+> **实现位置**：`native/crates/workstation-server/src/supervisor/`（闭环与插话/门禁处理）、`verify.rs`（独立验收与防篡改）、`workstation-application::policy` + `workstation-cmd-guard`（权限策略）、`capsule.rs`（跨 Harness 胶囊）、`workspace.rs`（工作区隔离与租约）。  
 > **目标**：「发送一个任务 → 自我设计、自我实现、独立验证、失败自修复 → 可核查交付」，把人工参与压缩到**只有高风险动作审批与真正语义停滞裁决**两处。
 
 ---
@@ -174,13 +174,13 @@
 - **完整性计算**：使用进程内 `tree-hash` 计算工作区 Git tree OID（排除 `target`、`node_modules`、`.workstation`，与 `git write-tree` 在 100 个随机仓库夹具上 100% 一致——这是与 git 索引树对齐的严格验证），用于判断「修复失败后代码是否根本没动过」。
 - **防篡改保护文件**：`protectedPaths` 当前按**相对文件路径**（拒绝含 `..` 或绝对路径以防逃逸）逐文件字节快照与还原：
   - 能捕获：修改字节、删除文件、原本不存在却被新建的同名文件。
-  - **当前边界（如实说明）**：传目录路径不会递归遍历目录内所有文件做快照——若需保护整个测试目录，应在发起任务时传入具体测试文件列表，或使用验收脚本内 `git diff --exit-code -- <dir>` 自检命令。目录级递归快照已列入后续 backlog（见计划文档）。
+  - **当前边界（如实说明）**：传目录路径不会递归遍历目录内所有文件做快照——若需保护整个测试目录，应在发起任务时传入具体测试文件列表，或使用验收脚本内 `git diff --exit-code -- <dir>` 自检命令。目录级递归快照已列入后续 backlog（作为后续扩展项）。
 
 ### 8.2 GitLab 集成（安全克制交付）
 
 - `gitlab.rs` 通过环境变量读取 GitLab 地址与 token（`from_env()`），调用 GitLab REST API：
   - `gitlab.listMrs`：列出项目 MR。
-  - `gitlab.getMrDiff`：拉取 MR 变更文件，利用 `expand_patch` 把 unified diff patch 展开为左右两侧的 `oldContent` / `newContent` 文本（未变更上下文行补齐对齐），直接喂给 MyGo 原生 `editor.DiffView` 或 Tern 原生 diff 界面，无需 WebView 渲染 HTML diff。
+  - `gitlab.getMrDiff`：拉取 MR 变更文件，利用 `expand_patch` 把 unified diff patch 展开为左右两侧的 `oldContent` / `newContent` 文本（未变更上下文行补齐对齐），直接喂给桌面 NSH 原生 `DiffView` 或 Tern 原生 diff 界面，无需 WebView 渲染 HTML diff。
   - `gitlab.createDraftMr`：创建 MR 时**强制 `Draft:` 前缀**（若标题尚不含 Draft），保证代码以草稿评审形态交付。
 - **零自动合并**：Rust Server 中**故意不存在任何 merge MR 的接口或定时任务**；策略层对 `gh pr merge` / `glab mr merge` 也一律判为 `critical` 拦截开 Gate。最终合并永远由人在 GitLab 中完成。
 
@@ -199,7 +199,7 @@
 7. `remote_ws_dpop_security_scopes_replay_and_stepup`：未登录 WS 拒绝调用；合法 Ed25519 DPoP 登录成功；`task:read` token 发起 `workstation.launch` 被拒；相同 `jti` 重放被拒；远程 high Gate 缺 step-up 被拒，凭正确 RFC 6238 TOTP `auth.stepUp` 获 5 分钟提权 token。
 8. `storage_anti_bloat_keyset_pagination_and_sweep`：5000+ 事件键集分页无重无漏、`sweep_storage` 清理有效。
 9. `acp_stdio_binary_bridges_tern_native_chat_to_rust_server`：独立 `workstation-server acp-stdio` 二进制接入 Tern ACP 协议完成初始化/会话/prompt 流式/收尾。
-10. `tern_luau_bridge_pipe_syncs_live_with_second_client`：真实 `workstation-stdio-bridge` 原生二进制 + Tern Luau 桥协议跑通 `bridge.status`、快照 push 包装 `{kind:"snapshot", afterSeq, snapshot}`、launch 及事件实时推送，与第二个 UDS 客户端（模拟 MyGo App）并发同步。
+10. `tern_luau_bridge_pipe_syncs_live_with_second_client`：真实 `workstation-stdio-bridge` 原生二进制 + Tern Luau 桥协议跑通 `bridge.status`、快照 push 包装 `{kind:"snapshot", afterSeq, snapshot}`、launch 及事件实时推送，与第二个 UDS 客户端（模拟桌面客户端）并发同步。
 11. `security_and_replay_regression.rs`（本轮新增 5 项）：
     - 非 loopback 无 TLS / `remote_enabled=false` / loopback 禁明文开关 3 类 fail-closed 拒绝启动。
     - 远程低权限 token 无法通过 `bridge.subscribe` 越权 `launch`/`pool.import`/`auth.createToken`/`snapshotMethod` 套取数据；无读权限 token 不能订阅事件。

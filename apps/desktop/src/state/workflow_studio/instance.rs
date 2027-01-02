@@ -1,3 +1,6 @@
+mod launch;
+mod live;
+
 use super::StudioRuntimeRow;
 use super::helpers::{runtime_row_from_wf_node, wf_nodes_to_studio_nodes};
 use crate::state::*;
@@ -19,14 +22,14 @@ impl Store {
         s.mode.set("instance".into());
         s.instance_task_id.set(task_id.to_string());
         self.wf_studio.busy.set(true);
-        let my_seq = self.infra.studio_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req_ticket = self.infra.reqs.studio.begin(format!("instance:{task_id}"));
         let tid = task_id.to_string();
         self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": task_id }),
             20,
             move |st, res| {
-                if st.infra.studio_req_seq.load(Ordering::SeqCst) != my_seq {
+                if !st.infra.reqs.studio.is_current(&req_ticket) {
                     return;
                 }
                 st.wf_studio.busy.set(false);
@@ -71,7 +74,7 @@ impl Store {
             .set(g.source_template_version.unwrap_or(0));
         s.instance_supported.set(g.supported);
         if !g.supported {
-            self.infra.studio_history_seq.fetch_add(1, Ordering::SeqCst);
+            self.infra.studio.history_seq.fetch_add(1, Ordering::SeqCst);
             s.graph_history.set(Vec::new());
             s.nodes.set(Vec::new());
             self.bump_studio_topology_and_cards();
@@ -136,13 +139,13 @@ impl Store {
         if tid.is_empty() {
             return;
         }
-        let my_seq = self.infra.studio_rt_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let my_seq = self.infra.studio.rt_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": tid }),
             15,
             move |st, res| {
-                if st.infra.studio_rt_seq.load(Ordering::SeqCst) != my_seq {
+                if st.infra.studio.rt_seq.load(Ordering::SeqCst) != my_seq {
                     return;
                 }
                 if let Ok(g) = res {
@@ -162,14 +165,14 @@ impl Store {
         if tid.is_empty() {
             return;
         }
-        let my_seq = self.infra.studio_history_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let my_seq = self.infra.studio.history_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let tid_c = tid.clone();
         self.rpc_silent::<GraphHistoryResp, _>(
             "workflow.history",
             json!({ "taskId": tid, "limit": 30 }),
             15,
             move |st, res| {
-                if st.infra.studio_history_seq.load(Ordering::SeqCst) != my_seq
+                if st.infra.studio.history_seq.load(Ordering::SeqCst) != my_seq
                     || st.wf_studio.instance_task_id.get() != tid_c
                 {
                     return;
@@ -435,425 +438,6 @@ impl Store {
                         }
                     }
                 }
-            },
-        );
-    }
-
-    pub fn studio_open_launch_modal(&self) {
-        self.flush_studio_local_validation_if_pending();
-        let s = &self.wf_studio;
-        let v = s.validation.get();
-        if !v.ok {
-            self.studio_select_right_tab("check");
-            self.set_notice(
-                format!("预检存在 {} 个错误，请先修复再新建任务", v.errors.len()),
-                "warn",
-            );
-            return;
-        }
-        if s.launch_cwd.get().trim().is_empty() {
-            let cwd = if s.mode.get() == "instance" && !s.instance_cwd.get().is_empty() {
-                s.instance_cwd.get()
-            } else {
-                self.launch.launch_cwd.get()
-            };
-            s.launch_cwd.set(cwd);
-        }
-        if s.launch_verify.get().trim().is_empty() && !s.instance_verify.get().is_empty() {
-            s.launch_verify.set(s.instance_verify.get().join("\n"));
-        }
-        s.busy.set(false);
-        self.studio_open_modal_core(ModalKind::Launch);
-    }
-
-    pub fn studio_confirm_launch(&self) {
-        self.flush_studio_local_validation_if_pending();
-        let s = &self.wf_studio;
-        if s.busy.get() {
-            return;
-        }
-        let goal = s.launch_goal.get().trim().to_string();
-        if goal.is_empty() {
-            self.set_notice("请填写任务总目标（会注入到 {{goal}} 变量）", "warn");
-            return;
-        }
-        if !s.validation.get().ok {
-            self.studio_close_modal_core(ModalKind::Launch);
-            self.studio_select_right_tab("check");
-            self.set_notice("图预检存在错误，请先修复", "warn");
-            return;
-        }
-        s.busy.set(true);
-        let vc = m::split_commands_text(&s.launch_verify.get());
-        let mut params = json!({
-            "goal": goal, "mode": "workflow",
-            "workflowSpec": self.build_studio_spec_value(),
-            "workflowLayout": self.build_studio_layout_value(),
-            "driverKind": if s.launch_driver.get().trim().is_empty() { "omp-rpc".to_string() } else { s.launch_driver.get().trim().to_string() },
-            "isolationMode": if s.launch_iso.get().trim().is_empty() { "in-place".to_string() } else { s.launch_iso.get() },
-            "autonomyProfile": s.launch_auto.get(),
-            "autoStart": s.launch_autostart.get(),
-            "idempotencyKey": format!("studio-launch-{}", now_ms()),
-        });
-        let cwd = s.launch_cwd.get().trim().to_string();
-        if !cwd.is_empty() {
-            params["cwd"] = json!(cwd);
-        }
-        if !vc.is_empty() {
-            params["verifyCommands"] = json!(vc);
-        }
-        if let Ok(b) = s.launch_budget.get().trim().parse::<f64>()
-            && b > 0.0
-        {
-            params["budgetUsd"] = json!(b);
-        }
-        if s.mode.get() == "template" && !s.current_tpl_id.get().is_empty() {
-            params["templateId"] = json!(s.current_tpl_id.get());
-            if s.current_tpl_head_version.get() > 0 {
-                params["templateVersion"] = json!(s.current_tpl_head_version.get());
-            }
-        }
-        self.rpc_silent::<Value, _>("workstation.launch", params, 30, move |st, res| {
-            st.wf_studio.busy.set(false);
-            match res {
-                Ok(v) => {
-                    let tid = v
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    if tid.is_empty() {
-                        st.set_notice("启动响应缺少 taskId", "bad");
-                        return;
-                    }
-                    st.studio_close_modal_core(ModalKind::Launch);
-                    st.refresh_studio_templates();
-                    st.select_task(&tid);
-                    st.mission.detail_tab.set("context".to_string());
-                    st.capsule.ctx_subtab.set("dag".to_string());
-                    let auto = v.get("started").and_then(Value::as_bool).unwrap_or(false);
-                    st.set_notice(
-                        format!(
-                            "已用当前编排图创建工作流任务 {}（{}）",
-                            tid,
-                            if auto {
-                                "已进入自主执行"
-                            } else {
-                                "已创建待启动"
-                            }
-                        ),
-                        "ok",
-                    );
-                    st.refresh_overview();
-                    st.refresh_ledger();
-                }
-                Err(e) => st.set_notice(format!("从图新建任务失败: {}", e.message), "bad"),
-            }
-        });
-    }
-
-    pub fn studio_run_server_preflight_now(&self) {
-        self.send_server_preflight_rpc(true);
-    }
-
-    fn send_server_preflight_rpc(&self, show_feedback: bool) {
-        let s = &self.wf_studio;
-        if self.infra.studio_val_inflight.load(Ordering::SeqCst) {
-            return;
-        }
-        self.infra.studio_val_inflight.store(true, Ordering::SeqCst);
-        self.infra.studio_val_dirty.store(false, Ordering::SeqCst);
-        self.infra
-            .studio_last_val_req_ms
-            .store(now_ms(), Ordering::SeqCst);
-        let doc_epoch = self.infra.studio_doc_epoch.load(Ordering::SeqCst);
-        let mode = if s.mode.get() == "instance" {
-            "instance"
-        } else {
-            "template"
-        };
-        let cwd = if s.mode.get() == "instance" {
-            s.instance_cwd.get()
-        } else {
-            s.launch_cwd.get()
-        };
-        let verify = if s.mode.get() == "instance" {
-            s.instance_verify.get()
-        } else {
-            Vec::new()
-        };
-        let spec = self.build_studio_spec_value();
-        self.rpc_silent::<Value, _>(
-            "workflow.validate",
-            json!({ "spec": spec, "mode": mode, "cwd": cwd, "verifyCommands": verify, "hasParentMobile": s.instance_has_mobile.get() }),
-            15,
-            move |st, res| {
-                st.infra.studio_val_inflight.store(false, Ordering::SeqCst);
-                if let Ok(v) = res {
-                    if let Some(arr) = v.get("detectedCommands").and_then(Value::as_array) {
-                        let cmds: Vec<String> = arr.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect();
-                        if st.wf_studio.detected_commands.get() != cmds {
-                            st.wf_studio.detected_commands.set(cmds);
-                            st.studio_recompute_local_validation();
-                        }
-                    }
-                    // Apply server cross-check only if document has not changed since request.
-                    if doc_epoch == st.infra.studio_doc_epoch.load(Ordering::SeqCst)
-                        && let Ok(parsed) = serde_json::from_value::<WorkflowValidation>(v)
-                    {
-                        st.set_studio_validation(parsed);
-                    }
-                    if show_feedback { st.set_notice("服务端预检已完成（含目录验收命令探测）", "ok"); }
-                } else if show_feedback {
-                    st.set_notice("服务端预检暂不可用（后台版本可能较旧），当前展示本地预检结果", "warn");
-                }
-            },
-        );
-    }
-
-    /// Driven every ~110ms from Store::engine_tick.
-    pub fn tick_workflow_studio(&self) {
-        let s = &self.wf_studio;
-        let active = self.nav.active_tab.get() == "workflow_studio" || s.window_open.get();
-        if !active {
-            return;
-        }
-        let now = now_ms();
-        let dragging = self.infra.studio_drag.lock().unwrap().is_some();
-
-        // 0. Debounced local preflight validation for lightweight inspector text edits.
-        let local_val_due = self.infra.studio_local_val_due_ms.load(Ordering::SeqCst);
-        if !dragging && local_val_due > 0 && now >= local_val_due {
-            self.infra
-                .studio_local_val_due_ms
-                .store(0, Ordering::SeqCst);
-            self.studio_recompute_local_validation();
-        }
-
-        // 1. Debounced template draft autosave (never touches builtin or unpublished in-memory id).
-        let autosave_due = self.infra.studio_autosave_due_ms.load(Ordering::SeqCst);
-        if !dragging && autosave_due > 0 && now >= autosave_due {
-            if s.mode.get() == "template"
-                && !s.current_tpl_builtin.get()
-                && !s.current_tpl_id.get().is_empty()
-                && s.draft_dirty.get()
-                && self.studio_can_autosave_now()
-            {
-                self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
-                self.save_studio_draft_now(true);
-            } else if !s.draft_dirty.get() {
-                self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
-            }
-        }
-
-        // 2. Debounced instance layout save (never bumps graph_version).
-        let layout_due = self.infra.studio_layout_due_ms.load(Ordering::SeqCst);
-        if !dragging && layout_due > 0 && now >= layout_due {
-            self.infra.studio_layout_due_ms.store(0, Ordering::SeqCst);
-            if s.mode.get() == "instance" && !s.instance_task_id.get().is_empty() {
-                self.studio_dispatch(StudioEvent::Intent(StudioIntent::SaveLayout), "main");
-            } else {
-                s.layout_dirty.set(false);
-            }
-        }
-
-        // 3. Debounced authoritative server preflight cross-check.
-        if self.infra.studio_val_dirty.load(Ordering::SeqCst)
-            && now.saturating_sub(self.infra.studio_last_val_edit_ms.load(Ordering::SeqCst)) >= 750
-            && now.saturating_sub(self.infra.studio_last_val_req_ms.load(Ordering::SeqCst)) >= 1200
-        {
-            self.send_server_preflight_rpc(false);
-        }
-
-        // 4. Periodic instance runtime overlay poll (updates statuses without clobbering local edits).
-        if s.mode.get() == "instance"
-            && !s.instance_task_id.get().is_empty()
-            && now.saturating_sub(self.infra.studio_last_poll_ms.load(Ordering::SeqCst)) >= 2500
-        {
-            self.infra.studio_last_poll_ms.store(now, Ordering::SeqCst);
-            self.studio_refresh_instance_runtime();
-            self.refresh_studio_graph_history();
-        }
-    }
-}
-
-impl Store {
-    pub fn studio_retry_live_node(&self, node_id: &str, include_downstream: bool) {
-        let s = &self.wf_studio;
-        let tid = s.instance_task_id.get();
-        if tid.is_empty() || s.busy.get() {
-            return;
-        }
-        s.busy.set(true);
-        let mut params = json!({
-            "taskId": tid,
-            "ops": [{ "op": "retryNode", "nodeId": node_id, "includeDownstream": include_downstream }],
-            "actor": "desktop-nsh-studio", "reason": "实例画布立即重跑节点",
-            "idempotencyKey": format!("studio-live-retry-{}-{}", tid, now_ms()),
-        });
-        let gv = s.server_graph_version.get();
-        if gv > 0 {
-            params["expectedGraphVersion"] = json!(gv);
-        }
-        self.rpc_silent::<Value, _>("workflow.mutate", params, 20, move |st, res| {
-            st.wf_studio.busy.set(false);
-            match res {
-                Ok(_) => {
-                    st.set_notice("已提交节点重跑（立即作用于线上实例）", "ok");
-                    st.studio_refresh_instance_runtime();
-                    st.refresh_studio_graph_history();
-                    st.refresh_ledger();
-                }
-                Err(e) => st.set_notice(format!("重跑失败: {}", e.message), "bad"),
-            }
-        });
-    }
-
-    pub fn studio_request_cancel_live_node(&self, node_id: &str) {
-        let s = &self.wf_studio;
-        let tid = s.instance_task_id.get();
-        if tid.is_empty() || s.busy.get() || node_id.is_empty() {
-            return;
-        }
-        let Some(row) = s.runtime_map.get().get(node_id).cloned() else {
-            return;
-        };
-        if !matches!(row.status.as_str(), "running" | "queued") {
-            return;
-        }
-        let title = s
-            .nodes
-            .get()
-            .into_iter()
-            .find(|n| n.id == node_id)
-            .map(|n| n.title)
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| node_id.to_string());
-        s.cancel_node_id.set(node_id.to_string());
-        s.cancel_node_title.set(title);
-        self.studio_open_modal_core(ModalKind::CancelLiveNode);
-    }
-
-    pub fn studio_confirm_cancel_live_node(&self) {
-        let node_id = self.wf_studio.cancel_node_id.get();
-        self.studio_close_modal_core(ModalKind::CancelLiveNode);
-        if !node_id.is_empty() {
-            self.studio_cancel_live_node(&node_id);
-        }
-    }
-
-    pub fn studio_cancel_live_node(&self, node_id: &str) {
-        let s = &self.wf_studio;
-        let tid = s.instance_task_id.get();
-        if tid.is_empty() || s.busy.get() {
-            return;
-        }
-        s.busy.set(true);
-        let mut params = json!({
-            "taskId": tid,
-            "ops": [{ "op": "cancelNode", "nodeId": node_id }],
-            "actor": "desktop-nsh-studio", "reason": "实例画布立即取消节点（等待人工重跑）",
-            "idempotencyKey": format!("studio-live-cancel-{}-{}", tid, now_ms()),
-        });
-        let gv = s.server_graph_version.get();
-        if gv > 0 {
-            params["expectedGraphVersion"] = json!(gv);
-        }
-        self.rpc_silent::<Value, _>("workflow.mutate", params, 20, move |st, res| {
-            st.wf_studio.busy.set(false);
-            match res {
-                Ok(_) => {
-                    st.set_notice(
-                        "已取消该运行节点（节点进入已取消待恢复态，可随时重跑）",
-                        "ok",
-                    );
-                    st.studio_refresh_instance_runtime();
-                    st.refresh_ledger();
-                }
-                Err(e) => st.set_notice(format!("取消节点失败: {}", e.message), "bad"),
-            }
-        });
-    }
-
-    pub fn studio_save_instance_as_template(&self) {
-        let tid = if self.wf_studio.mode.get() == "instance"
-            && !self.wf_studio.instance_task_id.get().is_empty()
-        {
-            self.wf_studio.instance_task_id.get()
-        } else {
-            self.nav.selected_id.get()
-        };
-        if tid.is_empty() {
-            self.set_notice("请先选择要另存为模板的任务", "warn");
-            return;
-        }
-        self.rpc_silent::<GetGraphResp, _>(
-            "workflow.getGraph",
-            json!({ "taskId": tid }),
-            15,
-            move |st, res| match res {
-                Ok(g) if g.supported => {
-                    let s = &st.wf_studio;
-                    let cur_nodes = s.nodes.get();
-                    let (nodes, layout, name) = if s.mode.get() == "instance"
-                        && s.instance_task_id.get() == tid
-                        && !cur_nodes.is_empty()
-                    {
-                        let vp = s.viewport.get();
-                        let pos_map = m::layout_value(
-                            &s.positions.get(),
-                            &cur_nodes,
-                            vp.pan_x,
-                            vp.pan_y,
-                            vp.zoom,
-                        );
-                        (
-                            cur_nodes,
-                            pos_map,
-                            format!(
-                                "{} 模板",
-                                if s.instance_task_title.get().is_empty() {
-                                    "自定义工作流".into()
-                                } else {
-                                    s.instance_task_title.get()
-                                }
-                            ),
-                        )
-                    } else {
-                        let ns = wf_nodes_to_studio_nodes(&g.nodes);
-                        (
-                            ns,
-                            g.layout.clone(),
-                            format!(
-                                "工作流模板 {}",
-                                crate::timeline::truncate_chars(&g.task_id, 10)
-                            ),
-                        )
-                    };
-                    st.load_doc_into_canvas(
-                        nodes,
-                        &layout,
-                        name.clone(),
-                        g.max_parallel.max(1).to_string(),
-                        true,
-                    );
-                    let s = &st.wf_studio;
-                    s.mode.set("template".into());
-                    s.current_tpl_id.set(String::new());
-                    s.current_tpl_builtin.set(false);
-                    s.current_tpl_head_version.set(0);
-                    s.current_tpl_updated_at.set(0);
-                    s.published_spec.set(None);
-                    s.loaded_from_draft.set(false);
-                    s.left_tab.set("templates".into());
-                    st.nav.active_tab.set("workflow_studio".to_string());
-                    s.baseline_nodes.set(Vec::new());
-                    s.baseline_name.set(String::new());
-                    st.studio_sync_core_base_from_signals();
-                    st.studio_open_save_as_modal();
-                }
-                Ok(_) => st.set_notice("该任务不是工作流模式，无法另存为工作流模板", "warn"),
-                Err(e) => st.set_notice(format!("读取任务图失败: {}", e.message), "bad"),
             },
         );
     }

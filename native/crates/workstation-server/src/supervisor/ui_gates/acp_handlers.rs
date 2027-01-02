@@ -327,14 +327,13 @@ impl Supervisor {
             };
             state
                 .store
-                .append_event(
-                    Some(task_id.to_string()),
+                .record_task_event(
+                    task_id,
                     None,
                     "policy_auto_allowed",
                     json!({ "title": title, "policy": policy_reason }),
                 )
-                .await
-                .ok();
+                .await;
             return;
         }
 
@@ -427,13 +426,9 @@ impl Supervisor {
             {
                 let ctx = state.store.get_gate_context(&g.id).await;
                 let choice_id = res.choice.as_deref().unwrap_or("");
-                if let Some(ent) = ctx.get("choiceMap").and_then(|m| m.get(choice_id)) {
-                    let is_allow = ent.get("isAllow").and_then(Value::as_bool).unwrap_or(false);
-                    let kind_l = ent
-                        .get("kind")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_lowercase();
+                if let Some(ent) = ctx.choices.get(choice_id) {
+                    let is_allow = ent.is_allow;
+                    let kind_l = ent.kind.to_lowercase();
                     if is_allow && decide.risk_class != "high" && decide.risk_class != "critical" {
                         if choice_id == "allow_workspace" {
                             for (prog, prefix_tokens) in
@@ -462,7 +457,7 @@ impl Supervisor {
                             rt.allowed_signatures.lock().insert(s.clone());
                         }
                     }
-                    if let Some(opt) = ent.get("optionId").and_then(Value::as_str) {
+                    if let Some(opt) = ent.option_id.as_deref() {
                         responder.reply_acp(
                             raw_id.clone(),
                             json!({ "outcome": { "outcome": "selected", "optionId": opt } }),

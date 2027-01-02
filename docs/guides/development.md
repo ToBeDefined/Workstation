@@ -27,7 +27,9 @@ native/                  Rust workspace（Clean 分层 + 进程内安全内核�
   crates/log-digest/                  package `workstation-log-digest`：流式大日志根因签名与上下文压缩
 apps/desktop/            NSH 纯 Rust 原生桌面 App（package `workstation-desktop`，NSH 0.11.1，零 WebView / 零 QuickJS）
   crates/workstation-desktop-core/  桌面纯 MVI Reducer / 状态映射核心（无 UI 框架依赖）
+  crates/workstation-ui-kit/        跨主题纯 NSH 控件库（设计令牌、原语、复合控件，零业务与 IO 依赖）
   scripts/               build-app.sh（打包 dist/desktop/Workstation.app）、verify-e2e.sh（离屏像素 E2E）、demo_fixture.py（演示/测试数据）
+design-system/           跨端设计令牌唯一事实源（tokens.json）与无 Node.js 生成器（sync_tokens.py）
 clients/tern-plugin/     Tern Luau 薄插件（经原生 workstation-stdio-bridge 连 workstation-server，保留原生 UI 与窗口联动）
 contracts/               workstation-server schema 导出的 JSON Schema 契约（workstation-server-schemas.json）
 scripts/verify.sh        全离线一键自验（不碰屏幕、不调付费模型、不改用户配置）
@@ -36,8 +38,18 @@ scripts/verify-live-mobile.sh 真机无头移动流水线验证（真实编译 i
 scripts/install-local.sh 用户手动安装脚本（装 release 二进制、.app、launchd 常驻、Tern 配置）
 .githooks/pre-commit     版本化 Git pre-commit 钩子（仅检查暂存区的 Rust/Shell/Python 变更）
 AGENTS.md                贡献者与 Coding Agent 本地校验、钩子及 CI 对齐指南
+docs/standards/          权威架构与工程约束规范（分层边界、MVI 切片、四层 UI 控件库与准入清单）
 docs/                    全部设计与实施文档
 ```
+
+## 架构与代码约束规范
+
+所有新功能开发、存量模块拆分与 UI 控件/视图调整**必须**遵循 [`docs/standards/README.md`](../standards/README.md) 及其四份分册规范：
+
+- [01 · 服务端分层架构、持久化与协议契约规范](../standards/01-backend-and-protocol-constraints.md)
+- [02 · 桌面客户端 MVI 状态机与垂直特性切片规范](../standards/02-desktop-mvi-and-feature-slices.md)
+- [03 · UI 设计系统、四层控件库与视图解耦规范](../standards/03-ui-design-system-and-component-kit.md)
+- [04 · 存量巨石拆分路线与新功能准入清单](../standards/04-refactoring-and-extension-playbooks.md)
 
 ## 构建、打包与静态检查
 
@@ -114,5 +126,4 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/workstation-nsh-gallery
 - **少量 `.test.tsx` 是什么？** 共 5 个测试驱动脚本：`apps/desktop/App.test.tsx` 以及 `apps/desktop/e2e/` 下的 `workstation_e2e.test.tsx`、`theme_presets.test.tsx`、`workflow_dynamic_e2e.test.tsx`、`workflow_studio_e2e.test.tsx`。它们是 NSH 官方测试器（`nsh test --target macos --headless`）的测试驱动脚本（只声明模拟点击/输入/截图步骤），只被测试 CLI 读取，**不会打进 `.app`，也不会在产品进程运行**；产品二进制零 JavaScript 引擎。
 - **仓库里的少量 `.js` / `.mjs`？** 全部只剩两类非产品资产，已在 `.gitattributes` 标记 `linguist-vendored`：
   1. `evals/`：Super-agent 评测基准数据集中故意带 bug 的 JS 被测小工程（`src/index.js`）与评测判分脚本（`hidden-checks/*.mjs`），属于测试语料（详见 [`evals/README.md`](../../evals/README.md)），不编译也不进入运行时。
-  2. `docs/design/assets/js/`：早期 HTML 流程图与静态设计稿页面用的浏览器脚本（详见 [`docs/design/README.md`](../design/README.md)），属于本地静态文档，不参与任何产品功能。
-- `plan/` 下的历史任务 JSON 数据保持原样只读归档。
+  2. `docs/design/assets/prototype-a11y.js`（及 `docs/design/*.html` 本地离线交互设计原型内联脚本，详见 [`docs/design/README.md`](../design/README.md)），仅用于浏览器离线打开设计稿查看，不参与任何产品编译与运行。

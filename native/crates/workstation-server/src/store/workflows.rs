@@ -7,14 +7,16 @@ impl Store {
         &self,
         parent_id: &str,
     ) -> std::collections::HashMap<String, (String, i64)> {
-        self.workflows
+        self.repos
+            .workflows
             .child_runtime_map(parent_id)
             .await
             .unwrap_or_default()
     }
 
     pub async fn set_task_mobile_spec(&self, task_id: &str, spec_json: &str) -> RpcResult<()> {
-        self.workflows
+        self.repos
+            .workflows
             .set_task_mobile_spec(task_id, spec_json)
             .await
             .map_err(RpcError::from)
@@ -24,7 +26,8 @@ impl Store {
         &self,
         task_id: &str,
     ) -> Option<workstation_domain::MobileVerifySpec> {
-        self.workflows
+        self.repos
+            .workflows
             .get_task_mobile_spec(task_id)
             .await
             .ok()
@@ -32,14 +35,16 @@ impl Store {
     }
 
     pub async fn set_task_workflow_spec(&self, task_id: &str, spec_json: &str) -> RpcResult<()> {
-        self.workflows
+        self.repos
+            .workflows
             .set_task_workflow_spec(task_id, spec_json)
             .await
             .map_err(RpcError::from)
     }
 
     pub async fn get_workflow_spec(&self, task_id: &str) -> Option<Value> {
-        self.workflows
+        self.repos
+            .workflows
             .get_workflow_spec(task_id)
             .await
             .ok()
@@ -57,7 +62,8 @@ impl Store {
         summary: &str,
         evidence: &Value,
     ) -> RpcResult<()> {
-        self.workflows
+        self.repos
+            .workflows
             .insert_mobile_run(
                 id,
                 task_id,
@@ -72,7 +78,8 @@ impl Store {
     }
 
     pub async fn list_mobile_runs(&self, task_id: Option<String>, limit: i64) -> Vec<Value> {
-        self.workflows
+        self.repos
+            .workflows
             .list_mobile_runs(task_id, limit)
             .await
             .unwrap_or_default()
@@ -90,7 +97,8 @@ impl Store {
         summary: &str,
         attempt: Option<i64>,
     ) -> RpcResult<()> {
-        self.workflows
+        self.repos
+            .workflows
             .upsert_workflow_node(
                 parent_id,
                 node_id,
@@ -116,7 +124,8 @@ impl Store {
         summary: &str,
         attempt: i64,
     ) -> RpcResult<Vec<Value>> {
-        self.workflows
+        self.repos
+            .workflows
             .complete_workflow_node_ok(
                 parent_id,
                 node_id,
@@ -141,7 +150,8 @@ impl Store {
         attempt: i64,
         mark_local_trusted: bool,
     ) -> RpcResult<(TaskRecord, bool)> {
-        self.workflows
+        self.repos
+            .workflows
             .create_workflow_child_task(
                 req.clone(),
                 parent_id,
@@ -156,35 +166,40 @@ impl Store {
     }
 
     pub async fn list_workflow_nodes(&self, parent_id: &str) -> Vec<Value> {
-        self.workflows
+        self.repos
+            .workflows
             .list_workflow_nodes(parent_id)
             .await
             .unwrap_or_default()
     }
 
     pub async fn list_child_open_gates(&self, parent_id: &str) -> Vec<GateRecord> {
-        self.workflows
+        self.repos
+            .workflows
             .list_child_open_gates(parent_id)
             .await
             .unwrap_or_default()
     }
 
     pub async fn sum_child_spent(&self, parent_id: &str) -> f64 {
-        self.workflows
+        self.repos
+            .workflows
             .sum_child_spent(parent_id)
             .await
             .unwrap_or(0.0)
     }
 
     pub(crate) async fn list_child_paused_tasks(&self, parent_id: &str) -> Vec<String> {
-        self.workflows
+        self.repos
+            .workflows
             .list_child_paused_tasks(parent_id)
             .await
             .unwrap_or_default()
     }
 
     pub async fn get_workflow_graph_version(&self, task_id: &str) -> i64 {
-        self.workflows
+        self.repos
+            .workflows
             .get_workflow_graph_version(task_id)
             .await
             .unwrap_or(1)
@@ -196,7 +211,8 @@ impl Store {
         task_id: &str,
         layout: &Value,
     ) -> RpcResult<i64> {
-        self.workflows
+        self.repos
+            .workflows
             .save_workflow_layout(task_id, layout.clone())
             .await
             .map_err(RpcError::from)
@@ -206,7 +222,8 @@ impl Store {
         &self,
         task_id: &str,
     ) -> (Value, Option<String>, Option<i64>) {
-        self.workflows
+        self.repos
+            .workflows
             .get_workflow_layout_and_origin(task_id)
             .await
             .unwrap_or_else(|_| (serde_json::json!({}), None, None))
@@ -219,7 +236,8 @@ impl Store {
         template_version: Option<i64>,
         layout: Option<&Value>,
     ) -> RpcResult<()> {
-        self.workflows
+        self.repos
+            .workflows
             .set_task_workflow_origin_and_layout(
                 task_id,
                 template_id.map(str::to_string),

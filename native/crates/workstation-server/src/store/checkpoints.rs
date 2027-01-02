@@ -3,7 +3,8 @@ use crate::types::*;
 
 impl Store {
     pub async fn insert_checkpoint(&self, cp: &CheckpointRecord) -> RpcResult<CheckpointRecord> {
-        self.checkpoints
+        self.repos
+            .checkpoints
             .insert_checkpoint(cp.clone())
             .await
             .map_err(RpcError::from)
@@ -14,7 +15,8 @@ impl Store {
         task_id: &str,
         limit: i64,
     ) -> RpcResult<Vec<CheckpointRecord>> {
-        self.checkpoints
+        self.repos
+            .checkpoints
             .list_checkpoints(task_id, limit)
             .await
             .map_err(RpcError::from)
@@ -24,7 +26,8 @@ impl Store {
         &self,
         checkpoint_id: &str,
     ) -> RpcResult<Option<CheckpointRecord>> {
-        self.checkpoints
+        self.repos
+            .checkpoints
             .get_checkpoint(checkpoint_id)
             .await
             .map_err(RpcError::from)
@@ -35,7 +38,8 @@ impl Store {
         task_id: &str,
         keep: usize,
     ) -> RpcResult<Vec<CheckpointRecord>> {
-        self.checkpoints
+        self.repos
+            .checkpoints
             .prune_old_checkpoints(task_id, keep)
             .await
             .map_err(RpcError::from)
@@ -45,7 +49,8 @@ impl Store {
         &self,
         task_id: &str,
     ) -> RpcResult<Vec<CheckpointRecord>> {
-        self.checkpoints
+        self.repos
+            .checkpoints
             .delete_task_checkpoints(task_id)
             .await
             .map_err(RpcError::from)
@@ -58,7 +63,8 @@ impl Store {
         restored_tree_hash: &str,
         removed_files: &[String],
     ) -> RpcResult<TaskRecord> {
-        self.checkpoints
+        self.repos
+            .checkpoints
             .record_workspace_rewound(
                 task_id,
                 cp.clone(),

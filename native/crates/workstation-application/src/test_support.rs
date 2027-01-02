@@ -11,7 +11,10 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 use workstation_domain::planner::{NodeRowWrite, NodeRuntimeInfo};
-use workstation_protocol::TemplateInput;
+use workstation_protocol::{
+    GraphVersionEntry, TemplateDraftSaveResponse, TemplateInput, TemplatePublishResponse,
+    WorkflowTemplateDetail, WorkflowTemplateDetailResponse,
+};
 
 /// Polls a ready future to completion without requiring an external async runtime.
 pub(crate) fn block_on<F: Future>(fut: F) -> F::Output {
@@ -51,14 +54,55 @@ impl Clock for FakeClock {
 
 pub(crate) struct FakeTemplateGateway {
     calls: Mutex<Vec<(String, TemplateInput)>>,
-    response: Mutex<Result<Value, AppError>>,
+    create_response: WorkflowTemplateDetailResponse,
+    save_response: TemplateDraftSaveResponse,
+    publish_response: TemplatePublishResponse,
 }
 
 impl FakeTemplateGateway {
     pub(crate) fn new() -> Self {
         Self {
             calls: Mutex::new(Vec::new()),
-            response: Mutex::new(Ok(json!({ "ok": true }))),
+            create_response: WorkflowTemplateDetailResponse {
+                template: WorkflowTemplateDetail {
+                    id: "tpl-1".into(),
+                    name: "Fake".into(),
+                    description: String::new(),
+                    category: "custom".into(),
+                    tags: Vec::new(),
+                    builtin: false,
+                    head_version: 1,
+                    published_spec: Value::Null,
+                    layout: json!({}),
+                    draft: Value::Null,
+                    has_draft: false,
+                    archived: false,
+                    use_count: 0,
+                    last_used_at: 0,
+                    created_at: 0,
+                    updated_at: 0,
+                },
+                versions: Vec::new(),
+            },
+            save_response: TemplateDraftSaveResponse {
+                id: "tpl-1".into(),
+                saved_at: 1,
+                updated_at: 1,
+                head_version: 0,
+                has_draft: true,
+                draft: json!({}),
+            },
+            publish_response: TemplatePublishResponse {
+                id: "tpl-1".into(),
+                version: 1,
+                head_version: 1,
+                spec: Value::Null,
+                layout: json!({}),
+                saved_at: 1,
+                updated_at: 1,
+                note: String::new(),
+                validation: Default::default(),
+            },
         }
     }
 
@@ -66,28 +110,45 @@ impl FakeTemplateGateway {
         self.calls.lock().unwrap().clone()
     }
 
-    fn record_and_respond(&self, method: &str, input: TemplateInput) -> BoxFuture<'_, Value> {
+    pub(crate) fn create_response(&self) -> WorkflowTemplateDetailResponse {
+        self.create_response.clone()
+    }
+
+    pub(crate) fn publish_response(&self) -> TemplatePublishResponse {
+        self.publish_response.clone()
+    }
+
+    fn record(&self, method: &str, input: TemplateInput) {
         self.calls.lock().unwrap().push((method.to_string(), input));
-        let res = self.response.lock().unwrap().clone();
-        Box::pin(std::future::ready(res))
     }
 }
 
 impl TemplateGateway for FakeTemplateGateway {
-    fn create_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
-        self.record_and_respond("create_template", input)
+    fn create_template(
+        &self,
+        input: TemplateInput,
+    ) -> BoxFuture<'_, WorkflowTemplateDetailResponse> {
+        self.record("create_template", input);
+        let res = self.create_response.clone();
+        Box::pin(std::future::ready(Ok(res)))
     }
 
-    fn save_draft(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
-        self.record_and_respond("save_draft", input)
+    fn save_draft(&self, input: TemplateInput) -> BoxFuture<'_, TemplateDraftSaveResponse> {
+        self.record("save_draft", input);
+        let res = self.save_response.clone();
+        Box::pin(std::future::ready(Ok(res)))
     }
 
-    fn publish_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
-        self.record_and_respond("publish_template", input)
+    fn publish_template(&self, input: TemplateInput) -> BoxFuture<'_, TemplatePublishResponse> {
+        self.record("publish_template", input);
+        let res = self.publish_response.clone();
+        Box::pin(std::future::ready(Ok(res)))
     }
 
-    fn rollback_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
-        self.record_and_respond("rollback_template", input)
+    fn rollback_template(&self, input: TemplateInput) -> BoxFuture<'_, TemplatePublishResponse> {
+        self.record("rollback_template", input);
+        let res = self.publish_response.clone();
+        Box::pin(std::future::ready(Ok(res)))
     }
 }
 
@@ -196,7 +257,7 @@ impl UnitOfWorkTx for FakeUnitOfWorkTx {
         task_id: &str,
         graph_version: i64,
         current_version: i64,
-    ) -> Result<Option<Value>, AppError> {
+    ) -> Result<Option<String>, AppError> {
         self.state
             .version_lookups
             .push((task_id.to_string(), graph_version, current_version));
@@ -204,19 +265,23 @@ impl UnitOfWorkTx for FakeUnitOfWorkTx {
             .state
             .version_specs
             .get(&(task_id.to_string(), graph_version))
-            .cloned())
+            .map(Value::to_string))
     }
 
     fn graph_version_entry(
         &mut self,
         task_id: &str,
         graph_version: i64,
-    ) -> Result<Option<Value>, AppError> {
-        Ok(self
-            .state
+    ) -> Result<Option<GraphVersionEntry>, AppError> {
+        self.state
             .version_entries
             .get(&(task_id.to_string(), graph_version))
-            .cloned())
+            .cloned()
+            .map(|v| {
+                serde_json::from_value(v)
+                    .map_err(|e| AppError::internal(format!("invalid fake graph version: {}", e)))
+            })
+            .transpose()
     }
 
     fn runtime_states(

@@ -48,7 +48,8 @@ impl Store {
             }
             None => None,
         };
-        self.policy_rules
+        self.repos
+            .policy_rules
             .list_policy_rules(scope_f, ws_f)
             .await
             .map_err(RpcError::from)
@@ -59,7 +60,8 @@ impl Store {
         workspace_root: &str,
     ) -> Vec<PolicyRuleRecord> {
         let ws = canonical_workspace_root_async(workspace_root).await;
-        self.policy_rules
+        self.repos
+            .policy_rules
             .list_active_policy_rules_for_workspace(&ws)
             .await
             .unwrap_or_default()
@@ -107,7 +109,8 @@ impl Store {
             truncate_chars(created_by.trim(), 128)
         };
 
-        self.policy_rules
+        self.repos
+            .policy_rules
             .upsert_policy_rule(
                 &scope_norm,
                 &ws_norm,
@@ -126,6 +129,7 @@ impl Store {
             return Err(RpcError::invalid("policy rule id required"));
         }
         let changed = self
+            .repos
             .policy_rules
             .delete_policy_rule(&rid)
             .await

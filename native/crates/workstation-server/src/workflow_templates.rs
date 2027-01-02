@@ -5,7 +5,11 @@ use crate::store::Store;
 use crate::types::{RpcError, RpcResult, truncate_chars};
 use crate::workflow::WorkflowSpec;
 use serde_json::{Value, json};
-use workstation_protocol::TemplateSeedOwned;
+use workstation_protocol::{
+    GraphVersionEntry, TemplateSeedOwned, WorkflowArchiveTemplateResponse, WorkflowHistoryResponse,
+    WorkflowTemplateDetailResponse, WorkflowTemplateListResponse,
+    WorkflowTemplateVersionListResponse, WorkflowTemplateVersionResponse,
+};
 
 #[derive(Debug, Clone)]
 pub struct TemplateSeed {
@@ -250,7 +254,8 @@ impl Store {
                 note: s.note.to_string(),
             })
             .collect();
-        self.templates
+        self.repos
+            .templates
             .seed_builtin_templates(seeds)
             .await
             .map_err(Into::into)
@@ -263,19 +268,31 @@ impl Store {
         include_archived: bool,
         limit: i64,
         offset: i64,
-    ) -> RpcResult<Value> {
-        self.templates
+    ) -> RpcResult<WorkflowTemplateListResponse> {
+        self.repos
+            .templates
             .list_templates(category, query, include_archived, limit, offset)
             .await
             .map_err(Into::into)
     }
 
-    pub(crate) async fn get_template(&self, id: &str) -> RpcResult<Option<Value>> {
-        self.templates.get_template(id).await.map_err(Into::into)
+    pub(crate) async fn get_template(
+        &self,
+        id: &str,
+    ) -> RpcResult<Option<WorkflowTemplateDetailResponse>> {
+        self.repos
+            .templates
+            .get_template(id)
+            .await
+            .map_err(Into::into)
     }
 
-    pub(crate) async fn create_template(&self, input: TemplateInput) -> RpcResult<Value> {
-        self.templates
+    pub(crate) async fn create_template(
+        &self,
+        input: TemplateInput,
+    ) -> RpcResult<WorkflowTemplateDetailResponse> {
+        self.repos
+            .templates
             .create_template(input)
             .await
             .map_err(Into::into)
@@ -286,8 +303,9 @@ impl Store {
         template_id: &str,
         limit: i64,
         offset: i64,
-    ) -> RpcResult<Value> {
-        self.templates
+    ) -> RpcResult<WorkflowTemplateVersionListResponse> {
+        self.repos
+            .templates
             .list_template_versions(template_id, limit, offset)
             .await
             .map_err(Into::into)
@@ -297,15 +315,21 @@ impl Store {
         &self,
         template_id: &str,
         version: i64,
-    ) -> RpcResult<Option<Value>> {
-        self.templates
+    ) -> RpcResult<Option<WorkflowTemplateVersionResponse>> {
+        self.repos
+            .templates
             .get_template_version(template_id, version)
             .await
             .map_err(Into::into)
     }
 
-    pub(crate) async fn archive_template(&self, id: &str, archived: bool) -> RpcResult<Value> {
-        self.templates
+    pub(crate) async fn archive_template(
+        &self,
+        id: &str,
+        archived: bool,
+    ) -> RpcResult<WorkflowArchiveTemplateResponse> {
+        self.repos
+            .templates
             .archive_template(id, archived)
             .await
             .map_err(Into::into)
@@ -316,59 +340,43 @@ impl Store {
         id: &str,
         name: Option<String>,
         version: Option<i64>,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<WorkflowTemplateDetailResponse> {
         let id_c = id.to_string();
         let src = self
             .get_template(&id_c)
             .await?
             .ok_or_else(|| RpcError::not_found(format!("源模板不存在: {}", id_c)))?;
-        let t = src.get("template").cloned().unwrap_or(Value::Null);
-        let src_name = t
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("工作流模板");
-        let mut spec_val = t.get("publishedSpec").cloned().unwrap_or(Value::Null);
-        let mut layout_val = t.get("layout").cloned().unwrap_or(Value::Null);
+        let t = src.template;
+        let mut spec_val = t.published_spec.clone();
+        let mut layout_val = t.layout.clone();
 
         if let Some(v) = version {
             let vv = self
                 .get_template_version(&id_c, v)
                 .await?
                 .ok_or_else(|| RpcError::not_found(format!("模板版本 v{} 不存在", v)))?;
-            spec_val = vv.get("spec").cloned().unwrap_or(Value::Null);
-            layout_val = vv.get("layout").cloned().unwrap_or(Value::Null);
-        } else if spec_val.is_null()
-            && let Some(d) = t.get("draft").filter(|d| !d.is_null())
-        {
-            spec_val = d.get("spec").cloned().unwrap_or(Value::Null);
-            layout_val = d.get("layout").cloned().unwrap_or(Value::Null);
+            spec_val = vv.spec;
+            layout_val = vv.layout;
+        } else if spec_val.is_null() && !t.draft.is_null() {
+            spec_val = t.draft.get("spec").cloned().unwrap_or(Value::Null);
+            layout_val = t.draft.get("layout").cloned().unwrap_or(Value::Null);
         }
         let spec: WorkflowSpec = serde_json::from_value(spec_val)
             .map_err(|e| RpcError::internal(format!("源模板 spec 解析失败: {}", e)))?;
-        let layout: Value = layout_val;
         let new_name = name
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("{} 副本", src_name));
-        let tags: Vec<String> = t
-            .get("tags")
-            .cloned()
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
+            .unwrap_or_else(|| format!("{} 副本", t.name));
         self.create_template(TemplateInput {
             name: Some(new_name),
-            description: t
-                .get("description")
-                .and_then(Value::as_str)
-                .map(|s| format!("{}（另存自 {}）", s, id_c))
-                .map(|s| truncate_chars(&s, 1900).to_string()),
-            category: t
-                .get("category")
-                .and_then(Value::as_str)
-                .map(|s| s.to_string()),
-            tags: Some(tags),
+            description: Some(truncate_chars(
+                &format!("{}（另存自 {}）", t.description, id_c),
+                1900,
+            )),
+            category: Some(t.category),
+            tags: Some(t.tags),
             spec: Some(spec),
-            layout: Some(layout),
+            layout: Some(layout_val),
             publish: Some(true),
             note: Some(format!("另存自模板 {}", id_c)),
             ..Default::default()
@@ -381,7 +389,8 @@ impl Store {
         template_id: &str,
         version: Option<i64>,
     ) -> RpcResult<(WorkflowSpec, i64)> {
-        self.templates
+        self.repos
+            .templates
             .resolve_workflow_template_spec(template_id, version)
             .await
             .map_err(Into::into)
@@ -394,14 +403,20 @@ impl Store {
         actor: &str,
         reason: &str,
     ) -> RpcResult<()> {
-        self.templates
+        self.repos
+            .templates
             .record_initial_workflow_graph_version(task_id, spec.clone(), actor, reason)
             .await
             .map_err(Into::into)
     }
 
-    pub async fn list_workflow_graph_history(&self, task_id: &str, limit: i64) -> RpcResult<Value> {
-        self.templates
+    pub async fn list_workflow_graph_history(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> RpcResult<WorkflowHistoryResponse> {
+        self.repos
+            .templates
             .list_workflow_graph_history(task_id, limit)
             .await
             .map_err(Into::into)
@@ -411,8 +426,9 @@ impl Store {
         &self,
         task_id: &str,
         graph_version: i64,
-    ) -> RpcResult<Option<Value>> {
-        self.templates
+    ) -> RpcResult<Option<GraphVersionEntry>> {
+        self.repos
+            .templates
             .get_workflow_graph_version_entry(task_id, graph_version)
             .await
             .map_err(Into::into)

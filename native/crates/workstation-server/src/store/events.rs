@@ -11,10 +11,20 @@ impl Store {
         kind: &str,
         payload: Value,
     ) -> RpcResult<EventEnvelope> {
-        self.events
-            .append_event(task_id, run_id, kind, payload)
-            .await
-            .map_err(RpcError::from)
+        let event = OutboxEvent {
+            task_id,
+            run_id,
+            kind: kind.to_owned(),
+            payload: payload.into(),
+        };
+        let [envelope] = self
+            .append_events_batch(vec![event], true)
+            .await?
+            .try_into()
+            .map_err(|_: Vec<EventEnvelope>| {
+                RpcError::internal("expected exactly one outbox envelope")
+            })?;
+        Ok(envelope)
     }
 
     pub async fn append_events_batch(
@@ -22,13 +32,15 @@ impl Store {
         events: Vec<OutboxEvent>,
         broadcast: bool,
     ) -> RpcResult<Vec<EventEnvelope>> {
-        self.events
+        self.repos
+            .events
             .append_events_batch(events, broadcast)
             .await
             .map_err(RpcError::from)
     }
 
-    pub async fn append_event(
+    /// Persists a domain event through the single Store event gateway.
+    pub async fn record_domain_event(
         &self,
         task_id: Option<String>,
         run_id: Option<String>,
@@ -36,6 +48,80 @@ impl Store {
         payload: Value,
     ) -> RpcResult<EventEnvelope> {
         self.emit_event(task_id, run_id, kind, payload).await
+    }
+
+    /// Records a best-effort task-scoped lifecycle or telemetry event.
+    pub async fn record_task_event(
+        &self,
+        task_id: &str,
+        run_id: Option<String>,
+        kind: &str,
+        payload: Value,
+    ) {
+        self.emit_event(Some(task_id.to_string()), run_id, kind, payload)
+            .await
+            .ok();
+    }
+
+    pub async fn record_prompt_sent(
+        &self,
+        task_id: &str,
+        steered: bool,
+        text: &str,
+        attachments: Vec<Value>,
+    ) {
+        self.emit_event(
+            Some(task_id.to_string()),
+            None,
+            "prompt_sent",
+            json!({
+                "steered": steered,
+                "preview": truncate_chars(text, 120),
+                "attachments": attachments,
+            }),
+        )
+        .await
+        .ok();
+    }
+
+    pub async fn record_agent_message(&self, task_id: &str, text: &str) {
+        self.emit_event(
+            Some(task_id.to_string()),
+            None,
+            "agent_message",
+            json!({ "text": truncate_chars(text, 4000) }),
+        )
+        .await
+        .ok();
+    }
+
+    pub async fn record_tool_started(&self, task_id: &str, id: &str, tool_name: &str, args: Value) {
+        self.emit_event(
+            Some(task_id.to_string()),
+            None,
+            "tool_started",
+            json!({ "id": id, "toolName": tool_name, "args": args }),
+        )
+        .await
+        .ok();
+    }
+
+    pub async fn record_tool_finished(
+        &self,
+        task_id: &str,
+        id: &str,
+        tool_name: &str,
+        is_error: bool,
+        preview: &str,
+    ) {
+        self.emit_event(
+            Some(task_id.to_string()),
+            None,
+            "tool_finished",
+            json!({ "id": id, "toolName": tool_name, "isError": is_error, "preview": preview }),
+        )
+        .await
+        .ok();
     }
 
     pub async fn record_prompt_submitted(
@@ -124,7 +210,8 @@ impl Store {
         after_seq: i64,
         limit: i64,
     ) -> RpcResult<(Vec<EventEnvelope>, bool)> {
-        self.events
+        self.repos
+            .events
             .events_after_page(task_id, after_seq, limit)
             .await
             .map_err(RpcError::from)
@@ -142,14 +229,20 @@ impl Store {
         before_seq: Option<i64>,
         limit: i64,
     ) -> (Vec<EventEnvelope>, bool) {
-        self.events
+        self.repos
+            .events
             .recent_events_page(task_id, before_seq, limit)
             .await
             .unwrap_or_else(|_| (Vec::new(), false))
     }
 
     pub(crate) async fn last_agent_message(&self, task_id: &str) -> Option<String> {
-        self.events.last_agent_message(task_id).await.ok().flatten()
+        self.repos
+            .events
+            .last_agent_message(task_id)
+            .await
+            .ok()
+            .flatten()
     }
 
     pub async fn search_tasks_and_events(
@@ -159,7 +252,8 @@ impl Store {
         include_gates: bool,
         include_evidence: bool,
     ) -> RpcResult<TaskSearchResponse> {
-        self.events
+        self.repos
+            .events
             .search_tasks_and_events(query, limit, include_gates, include_evidence)
             .await
             .map_err(RpcError::from)
@@ -176,7 +270,7 @@ impl Store {
                 task_id,
                 run_id: None,
                 kind,
-                payload,
+                payload: payload.into(),
             })
             .collect();
         self.append_events_batch(batch, false).await
@@ -214,7 +308,7 @@ mod pagination_tests {
 
         for i in 1..=10 {
             store
-                .append_event(
+                .record_domain_event(
                     Some(t1.id.clone()),
                     None,
                     "agent_message",
@@ -225,7 +319,7 @@ mod pagination_tests {
         }
         // Interleave another task's events to verify task_id scoping.
         store
-            .append_event(
+            .record_domain_event(
                 Some(t2.id.clone()),
                 None,
                 "agent_message",

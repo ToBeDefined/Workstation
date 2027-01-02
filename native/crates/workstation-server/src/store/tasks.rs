@@ -11,7 +11,8 @@ impl Store {
         req: &LaunchRequest,
         mode: &str,
     ) -> RpcResult<(TaskRecord, bool)> {
-        self.tasks
+        self.repos
+            .tasks
             .create_task(req.clone(), mode.to_string())
             .await
             .map_err(RpcError::from)
@@ -28,7 +29,8 @@ impl Store {
         checkpoint_attempt: i64,
         tree_oid: &str,
     ) -> RpcResult<TaskRecord> {
-        self.tasks
+        self.repos
+            .tasks
             .record_task_forked(
                 task_id,
                 effective_cwd,
@@ -46,21 +48,23 @@ impl Store {
         &self,
         bundle: LaunchTaskBundle,
     ) -> RpcResult<(TaskRecord, bool)> {
-        self.tasks
+        self.repos
+            .tasks
             .create_launched_task_bundle(bundle)
             .await
             .map_err(RpcError::from)
     }
 
     pub async fn get_task(&self, id: &str) -> RpcResult<Option<TaskRecord>> {
-        self.tasks.get_task(id).await.map_err(RpcError::from)
+        self.repos.tasks.get_task(id).await.map_err(RpcError::from)
     }
 
     pub(crate) async fn get_task_by_thread(
         &self,
         thread_id: &str,
     ) -> RpcResult<Option<TaskRecord>> {
-        self.tasks
+        self.repos
+            .tasks
             .get_task_by_thread(thread_id)
             .await
             .map_err(RpcError::from)
@@ -91,7 +95,8 @@ impl Store {
         cursor_updated_at: Option<i64>,
         cursor_id: Option<String>,
     ) -> RpcResult<Vec<TaskRecord>> {
-        self.tasks
+        self.repos
+            .tasks
             .list_tasks(status, archive_filter, limit, cursor_updated_at, cursor_id)
             .await
             .map_err(RpcError::from)
@@ -104,6 +109,7 @@ impl Store {
         emit_kind: Option<&str>,
     ) -> RpcResult<TaskRecord> {
         let res = self
+            .repos
             .tasks
             .transition_task_status(id, to, emit_kind.map(str::to_string))
             .await
@@ -120,8 +126,14 @@ impl Store {
         emit_kind: Option<&str>,
     ) -> RpcResult<TaskRecord> {
         let res = self
+            .repos
             .tasks
-            .transition_task_status_with_patch(id, to, patch, emit_kind.map(str::to_string))
+            .transition_task_status_with_patch(
+                id,
+                to,
+                super::task_patch::decode_transition(patch)?,
+                emit_kind.map(str::to_string),
+            )
             .await
             .map_err(RpcError::from)?;
         self.notify_status_change(&res.id, &res.status);
@@ -134,7 +146,7 @@ impl Store {
         run_id: Option<String>,
         payload: workstation_protocol::TaskDonePayload,
     ) -> RpcResult<EventEnvelope> {
-        self.append_event(
+        self.record_domain_event(
             Some(task_id.to_string()),
             run_id,
             workstation_protocol::event::TASK_DONE_KIND,
@@ -148,7 +160,7 @@ impl Store {
         task_id: &str,
         passed: bool,
     ) -> RpcResult<EventEnvelope> {
-        self.append_event(
+        self.record_domain_event(
             Some(task_id.to_string()),
             None,
             "mobile_adhoc_done",
@@ -159,8 +171,9 @@ impl Store {
 
     pub(crate) async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
         let res = self
+            .repos
             .tasks
-            .patch_task(id, patch)
+            .patch_task(id, super::task_patch::decode(patch)?)
             .await
             .map_err(RpcError::from)?;
         Ok(res)
@@ -174,7 +187,8 @@ impl Store {
         kind: &str,
         status: &str,
     ) -> RpcResult<RunRecord> {
-        self.tasks
+        self.repos
+            .tasks
             .insert_run(id, task_id, attempt, kind, status)
             .await
             .map_err(RpcError::from)
@@ -193,7 +207,8 @@ impl Store {
         cost_usd: f64,
         tokens: i64,
     ) -> RpcResult<()> {
-        self.tasks
+        self.repos
+            .tasks
             .finish_run(
                 run_id,
                 status,
@@ -210,11 +225,16 @@ impl Store {
     }
 
     pub(crate) async fn task_total_tokens(&self, task_id: &str) -> i64 {
-        self.tasks.task_total_tokens(task_id).await.unwrap_or(0)
+        self.repos
+            .tasks
+            .task_total_tokens(task_id)
+            .await
+            .unwrap_or(0)
     }
 
     pub(crate) async fn recent_runs(&self, task_id: &str, limit: i64) -> RpcResult<Vec<RunRecord>> {
-        self.tasks
+        self.repos
+            .tasks
             .recent_runs(task_id, limit)
             .await
             .map_err(RpcError::from)
@@ -228,14 +248,16 @@ impl Store {
         status: &str,
         evidence: &str,
     ) -> RpcResult<()> {
-        self.tasks
+        self.repos
+            .tasks
             .upsert_hypothesis(task_id, id, statement, status, evidence)
             .await
             .map_err(RpcError::from)
     }
 
     pub async fn add_decision(&self, task_id: &str, title: &str, rationale: &str) -> RpcResult<()> {
-        self.tasks
+        self.repos
+            .tasks
             .add_decision(task_id, title, rationale)
             .await
             .map_err(RpcError::from)
@@ -248,7 +270,8 @@ impl Store {
         title: &str,
         status: &str,
     ) -> RpcResult<()> {
-        self.tasks
+        self.repos
+            .tasks
             .upsert_work_unit(task_id, id, title, status)
             .await
             .map_err(RpcError::from)
@@ -259,14 +282,16 @@ impl Store {
         task_id: &str,
         units: Vec<(String, String, String)>,
     ) -> RpcResult<()> {
-        self.tasks
+        self.repos
+            .tasks
             .upsert_work_units_batch(task_id, units)
             .await
             .map_err(RpcError::from)
     }
 
     pub async fn save_verification(&self, v: &VerificationRecord) -> RpcResult<()> {
-        self.tasks
+        self.repos
+            .tasks
             .save_verification(v.clone())
             .await
             .map_err(RpcError::from)
@@ -277,7 +302,8 @@ impl Store {
         task_id: &str,
         limit: i64,
     ) -> RpcResult<Vec<VerificationRecord>> {
-        self.tasks
+        self.repos
+            .tasks
             .list_verifications(task_id, limit)
             .await
             .map_err(RpcError::from)
@@ -292,7 +318,8 @@ impl Store {
         head_sha: Option<&str>,
         ci_status: Option<&str>,
     ) -> RpcResult<Option<TaskRecord>> {
-        self.tasks
+        self.repos
+            .tasks
             .set_task_pr_link(
                 task_id,
                 provider,
@@ -311,7 +338,8 @@ impl Store {
         ci_status: &str,
         head_sha: Option<&str>,
     ) -> RpcResult<bool> {
-        self.tasks
+        self.repos
+            .tasks
             .set_task_ci_status(task_id, ci_status, head_sha.map(str::to_string))
             .await
             .map_err(RpcError::from)
@@ -322,7 +350,8 @@ impl Store {
         task_id: &str,
         archived: bool,
     ) -> RpcResult<TaskRecord> {
-        self.tasks
+        self.repos
+            .tasks
             .set_task_archived(task_id, archived)
             .await
             .map_err(RpcError::from)
@@ -333,28 +362,32 @@ impl Store {
         task_id: &str,
         delete: bool,
     ) -> RpcResult<()> {
-        self.tasks
+        self.repos
+            .tasks
             .archive_or_delete_task(task_id, delete)
             .await
             .map_err(RpcError::from)
     }
 
     pub(crate) async fn list_hypotheses(&self, task_id: &str) -> RpcResult<Vec<HypothesisRecord>> {
-        self.tasks
+        self.repos
+            .tasks
             .list_hypotheses(task_id)
             .await
             .map_err(RpcError::from)
     }
 
     pub async fn list_decisions(&self, task_id: &str) -> RpcResult<Vec<DecisionRecord>> {
-        self.tasks
+        self.repos
+            .tasks
             .list_decisions(task_id)
             .await
             .map_err(RpcError::from)
     }
 
     pub async fn list_work_units(&self, task_id: &str) -> RpcResult<Vec<WorkUnitRecord>> {
-        self.tasks
+        self.repos
+            .tasks
             .list_work_units(task_id)
             .await
             .map_err(RpcError::from)
@@ -371,7 +404,8 @@ impl Store {
         omitted: i64,
         capsule: &Value,
     ) -> RpcResult<String> {
-        self.tasks
+        self.repos
+            .tasks
             .save_capsule(
                 task_id,
                 from_driver,
@@ -390,7 +424,8 @@ impl Store {
         task_id: &str,
         driver_kind: &str,
     ) -> RpcResult<()> {
-        self.tasks
+        self.repos
+            .tasks
             .set_task_driver_kind(task_id, driver_kind)
             .await
             .map_err(RpcError::from)

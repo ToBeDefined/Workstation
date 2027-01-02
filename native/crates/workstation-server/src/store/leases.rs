@@ -10,6 +10,7 @@ impl Store {
         reset_cmd: Option<String>,
     ) -> RpcResult<Vec<PoolSlot>> {
         let out = self
+            .repos
             .leases
             .import_pool_slots(paths, labels, reset_cmd)
             .await
@@ -19,11 +20,16 @@ impl Store {
     }
 
     pub async fn list_pool_slots(&self) -> Vec<PoolSlot> {
-        self.leases.list_pool_slots().await.unwrap_or_default()
+        self.repos
+            .leases
+            .list_pool_slots()
+            .await
+            .unwrap_or_default()
     }
 
     pub(crate) async fn list_registered_workspace_roots(&self) -> Vec<String> {
-        self.leases
+        self.repos
+            .leases
             .list_registered_workspace_roots()
             .await
             .unwrap_or_default()
@@ -35,7 +41,8 @@ impl Store {
         preferred_id: Option<String>,
         ttl_ms: i64,
     ) -> RpcResult<PoolSlot> {
-        self.leases
+        self.repos
+            .leases
             .acquire_pool_slot(task_id, preferred_id, ttl_ms)
             .await
             .map_err(RpcError::from)
@@ -48,6 +55,7 @@ impl Store {
         quarantine: bool,
     ) -> RpcResult<()> {
         let check = self
+            .repos
             .leases
             .begin_release_pool_slot(slot_id, task_id)
             .await
@@ -91,7 +99,8 @@ impl Store {
                 }
             }
         }
-        self.leases
+        self.repos
+            .leases
             .finish_release_pool_slot(slot_id, final_state)
             .await
             .map_err(RpcError::from)
@@ -104,6 +113,7 @@ impl Store {
         ttl_ms: i64,
     ) -> RpcResult<()> {
         let existing = self
+            .repos
             .leases
             .acquire_writer_lease(scope, task_id, ttl_ms)
             .await
@@ -120,7 +130,8 @@ impl Store {
     }
 
     pub(crate) async fn release_writer_lease(&self, scope: &str, task_id: &str) -> RpcResult<()> {
-        self.leases
+        self.repos
+            .leases
             .release_writer_lease(scope, task_id)
             .await
             .map_err(RpcError::from)
@@ -134,7 +145,8 @@ impl Store {
         pool_slot_id: Option<String>,
         expires_at: i64,
     ) -> RpcResult<()> {
-        self.leases
+        self.repos
+            .leases
             .renew_workspace_lease(scope, holder, task_id, pool_slot_id, expires_at)
             .await
             .map_err(RpcError::from)
@@ -144,14 +156,15 @@ impl Store {
         &self,
         devices: Vec<DeviceLease>,
     ) -> RpcResult<Vec<DeviceLease>> {
-        self.leases
+        self.repos
+            .leases
             .upsert_devices(devices)
             .await
             .map_err(RpcError::from)
     }
 
     pub(crate) async fn list_devices(&self) -> Vec<DeviceLease> {
-        self.leases.list_devices().await.unwrap_or_default()
+        self.repos.leases.list_devices().await.unwrap_or_default()
     }
 
     pub(crate) async fn acquire_device(
@@ -161,6 +174,7 @@ impl Store {
         ttl_ms: i64,
     ) -> RpcResult<DeviceLease> {
         let (lease, acquired) = self
+            .repos
             .leases
             .acquire_device(device_id, task_id, ttl_ms)
             .await
@@ -178,14 +192,19 @@ impl Store {
     }
 
     pub(crate) async fn release_device(&self, device_id: &str, task_id: &str) -> RpcResult<()> {
-        self.leases
+        self.repos
+            .leases
             .release_device(device_id, task_id)
             .await
             .map_err(RpcError::from)
     }
 
     pub(crate) async fn reconcile_leases(&self) -> RpcResult<i64> {
-        self.leases.reconcile_leases().await.map_err(RpcError::from)
+        self.repos
+            .leases
+            .reconcile_leases()
+            .await
+            .map_err(RpcError::from)
     }
 }
 

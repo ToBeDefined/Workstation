@@ -333,15 +333,10 @@ async fn idempotency_table_survives_100_version_snapshot_pruning() {
     }
 
     let versions = store.list_workflow_graph_history(&tid, 200).await.unwrap();
-    let v_arr = versions
-        .get("versions")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or(versions.as_array().cloned().unwrap_or_default());
     assert!(
-        v_arr.len() <= 100,
+        versions.versions.len() <= 100,
         "history snapshot rows pruned to <=100, got {}",
-        v_arr.len()
+        versions.versions.len()
     );
 
     // Replaying the original idempotency key MUST still return idempotentReplay=true and NOT create a new version.
@@ -611,13 +606,30 @@ fn server_rpc_adapters_are_thin_and_delegate_to_app_runtime() {
         );
     }
 
-    let bridge_path = server_dir.join("bridge_subscriptions.rs");
-    let bridge_src = std::fs::read_to_string(&bridge_path)
-        .unwrap_or_else(|e| panic!("failed to read {}: {}", bridge_path.display(), e));
-    let bridge_prod = bridge_src
-        .split("#[cfg(test)]")
-        .next()
-        .unwrap_or(&bridge_src);
+    fn collect_rs_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if dir.is_dir() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    collect_rs_sources(&path, out);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                    && path.file_name().and_then(|n| n.to_str()) != Some("tests.rs")
+                {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    let mut bridge_files = vec![server_dir.join("bridge_subscriptions.rs")];
+    collect_rs_sources(&server_dir.join("bridge_subscriptions"), &mut bridge_files);
+    bridge_files.sort();
+    let mut bridge_prod = String::new();
+    for path in &bridge_files {
+        let src = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {}", path.display(), e));
+        bridge_prod.push_str(src.split("#[cfg(test)]").next().unwrap_or(&src));
+        bridge_prod.push('\n');
+    }
     assert!(
         !bridge_prod.contains("state.store"),
         "bridge_subscriptions.rs non-test code must not access state.store directly"

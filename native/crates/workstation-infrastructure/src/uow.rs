@@ -11,7 +11,7 @@ use workstation_application::{
 use workstation_domain::model::truncate_chars;
 use workstation_domain::planner::{NodeRowWrite, NodeRuntimeInfo};
 use workstation_domain::{DomainError, WorkflowSpec};
-use workstation_protocol::EventEnvelope;
+use workstation_protocol::{EventEnvelope, GraphVersionEntry};
 
 pub struct SqliteUnitOfWork {
     pub db: Db,
@@ -65,40 +65,58 @@ impl UnitOfWork for SqliteUnitOfWork {
                 + 'static,
         >,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, AppError>> + Send>> {
+        let commit = self.commit_outbox(true, move |tx, outbox| {
+            let mut ctx = SqliteTx { tx };
+            work(&mut ctx, outbox).map_err(anyhow::Error::new)
+        });
+        Box::pin(async move { commit.await.map(|(out, _)| out).map_err(map_uow_anyhow) })
+    }
+}
+
+impl SqliteUnitOfWork {
+    /// Execute repository writes and persist their ordered outbox on the same
+    /// connection. No observer sees an envelope until the transaction commits.
+    pub(crate) fn commit_outbox<T: Send + 'static, F>(
+        &self,
+        broadcast: bool,
+        work: F,
+    ) -> impl Future<Output = anyhow::Result<(T, Vec<EventEnvelope>)>> + Send + use<T, F>
+    where
+        F: FnOnce(&rusqlite::Transaction<'_>, &mut Vec<OutboxEvent>) -> anyhow::Result<T>
+            + Send
+            + 'static,
+    {
         let db = self.db.clone();
         let bus = self.bus.clone();
         let clock = self.clock.clone();
-        Box::pin(async move {
-            let (out, envelopes): (T, Vec<EventEnvelope>) = db
+        async move {
+            let (out, envelopes) = db
                 .run(move |conn| {
                     let tx = conn.transaction()?;
-                    let mut outbox: Vec<OutboxEvent> = Vec::new();
-                    let out = {
-                        let mut ctx = SqliteTx { tx: &tx };
-                        work(&mut ctx, &mut outbox).map_err(anyhow::Error::new)?
-                    };
+                    let mut outbox = Vec::new();
+                    let out = work(&tx, &mut outbox)?;
                     let mut envelopes = Vec::with_capacity(outbox.len());
-                    for ev in &outbox {
+                    for ev in outbox {
                         envelopes.push(emit_event_tx_with_clock(
                             &tx,
                             clock.as_ref(),
                             ev.task_id.as_deref(),
                             ev.run_id.as_deref(),
                             &ev.kind,
-                            ev.payload.clone(),
+                            ev.payload.into_value(),
                         )?);
                     }
                     tx.commit()?;
                     Ok((out, envelopes))
                 })
-                .await
-                .map_err(map_uow_anyhow)?;
-
-            for ev in &envelopes {
-                bus.broadcast(ev);
+                .await?;
+            if broadcast {
+                for ev in &envelopes {
+                    bus.broadcast(ev);
+                }
             }
-            Ok(out)
-        })
+            Ok((out, envelopes))
+        }
     }
 }
 
@@ -212,28 +230,28 @@ impl<'t> UnitOfWorkTx for SqliteTx<'t> {
         task_id: &str,
         graph_version: i64,
         current_version: i64,
-    ) -> Result<Option<Value>, AppError> {
+    ) -> Result<Option<String>, AppError> {
         if graph_version == current_version {
             let (spec_js, _): (Option<String>, Option<String>) =
                 self.load_spec_and_layout(task_id)?;
             if let Some(s) = spec_js
-                && let Ok(v) = serde_json::from_str::<Value>(&s)
+                && serde_json::from_str::<Value>(&s).is_ok()
             {
-                return Ok(Some(v));
+                return Ok(Some(s));
             }
         }
         let js: Option<String> = self.tx.query_row(
             "SELECT spec_json FROM workflow_graph_versions WHERE task_id=?1 AND graph_version=?2",
             params![task_id, graph_version], |r| r.get(0),
         ).optional().map_err(map_sql_err)?;
-        Ok(js.and_then(|s| serde_json::from_str::<Value>(&s).ok()))
+        Ok(js.filter(|s| serde_json::from_str::<Value>(s).is_ok()))
     }
 
     fn graph_version_entry(
         &mut self,
         task_id: &str,
         graph_version: i64,
-    ) -> Result<Option<Value>, AppError> {
+    ) -> Result<Option<GraphVersionEntry>, AppError> {
         let row: Option<(i64, String, String, String, i64)> = self
             .tx
             .query_row(
@@ -244,16 +262,14 @@ impl<'t> UnitOfWorkTx for SqliteTx<'t> {
             )
             .optional()
             .map_err(map_sql_err)?;
-        Ok(row.map(|(prev, sj, actor, reason, ts)| {
-            json!({
-                "taskId": task_id,
-                "graphVersion": graph_version,
-                "previousVersion": prev,
-                "spec": serde_json::from_str::<Value>(&sj).unwrap_or(Value::Null),
-                "actor": actor,
-                "reason": reason,
-                "createdAt": ts,
-            })
+        Ok(row.map(|(prev, sj, actor, reason, ts)| GraphVersionEntry {
+            task_id: task_id.to_string(),
+            graph_version,
+            previous_version: prev,
+            spec: serde_json::from_str::<Value>(&sj).unwrap_or(Value::Null),
+            actor,
+            reason,
+            created_at: ts,
         }))
     }
 
@@ -565,6 +581,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn silent_batches_commit_in_order_without_notifying_subscribers() {
+        use workstation_application::EventRepository;
+        let db = Db::open_in_memory().await.unwrap();
+        let bus = RecordingBus::new();
+        let uow = SqliteUnitOfWork::with_clock(db, bus.clone(), Arc::new(FixedClock(1234)));
+        let repo = crate::SqliteEventRepo::with_uow(uow);
+        let event = |kind: &str| OutboxEvent {
+            task_id: None,
+            run_id: None,
+            kind: kind.into(),
+            payload: json!({}).into(),
+        };
+        let batch = repo
+            .append_events_batch(vec![event("first"), event("second")], false)
+            .await
+            .unwrap();
+        assert_eq!(batch.len(), 2);
+        assert!(batch[0].seq < batch[1].seq);
+        assert_eq!(batch[1].ts, 1234);
+        assert!(bus.events().is_empty());
+        let live = repo
+            .append_events_batch(vec![event("live")], true)
+            .await
+            .unwrap();
+        assert_eq!(bus.events().len(), 1);
+        assert_eq!(bus.events()[0].seq, live[0].seq);
+        let (rows, _) = repo.events_after_page(None, 0, 10).await.unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.kind.as_str()).collect::<Vec<_>>(),
+            ["first", "second", "live"]
+        );
+    }
+
+    #[tokio::test]
     async fn uow_commit_broadcasts_with_injected_clock_and_rollback_emits_nothing() {
         let db = Db::open_in_memory().await.expect("open in-memory db");
         db.run(|conn| {
@@ -589,7 +639,7 @@ mod tests {
                     task_id: Some("task-uow".into()),
                     run_id: Some("run-9".into()),
                     kind: "workflow_mutated".into(),
-                    payload: json!({ "v": 2 }),
+                    payload: json!({ "v": 2 }).into(),
                 });
                 Ok("committed")
             }))
@@ -612,7 +662,7 @@ mod tests {
                     task_id: Some("task-uow".into()),
                     run_id: None,
                     kind: "should_not_emit".into(),
-                    payload: json!({}),
+                    payload: json!({}).into(),
                 });
                 Err(AppError::infra("ABORT", "abort tx", false))
             }))
@@ -1006,8 +1056,9 @@ mod tests {
 
         let header = header.expect("task header");
         assert_eq!(header.graph_version, 3);
-        assert_eq!(cur_spec, Some(json!({ "version": 3 })));
-        assert_eq!(hist_spec, Some(json!({ "version": 1 })));
+        let parse = |s: Option<String>| s.map(|s| serde_json::from_str::<Value>(&s).unwrap());
+        assert_eq!(parse(cur_spec), Some(json!({ "version": 3 })));
+        assert_eq!(parse(hist_spec), Some(json!({ "version": 1 })));
         assert_eq!(states["n1"].status, "running");
         assert_eq!(states["n1"].attempt, 2);
         assert_eq!(states["n1"].summary, "working");

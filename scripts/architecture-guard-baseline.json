@@ -1,23 +1,5 @@
 {
-  "guard3_view_signal_mutations": {
-    "diff_panel.rs": 1,
-    "task_workspace.rs": 5
-  },
+  "guard3_view_signal_mutations": {},
   "guard4_oversized_rpc_arms": {},
-  "guard4_non_server_append_event": {
-    "app_runtime.rs": 1,
-    "store/events.rs": 4,
-    "store/tasks.rs": 2,
-    "supervisor/engine.rs": 4,
-    "supervisor/engine/turn_phase.rs": 2,
-    "supervisor/engine/verify_phase.rs": 1,
-    "supervisor/engine/workspace_phase.rs": 3,
-    "supervisor/lifecycle.rs": 5,
-    "supervisor/ui_gates.rs": 1,
-    "supervisor/ui_gates/acp_handlers.rs": 1,
-    "supervisor/ui_gates/omp_handlers.rs": 2,
-    "workflow.rs": 4,
-    "workflow/gates.rs": 6,
-    "workflow/scheduler.rs": 8
-  }
+  "guard4_non_server_append_event": {}
 }

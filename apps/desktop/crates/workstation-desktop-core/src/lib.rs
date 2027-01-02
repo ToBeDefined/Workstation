@@ -6,6 +6,7 @@ pub mod geometry;
 pub mod mcp_commands;
 pub mod model;
 pub mod reducer;
+pub mod request_tracker;
 pub mod settings;
 pub mod store_helpers;
 pub mod store_logic;
@@ -53,6 +54,7 @@ pub use model::{
     ModalRecord, OpKind, PendingMerge, StudioEvent, StudioIntent, WireFailure,
 };
 pub use reducer::{StudioSessionState, reduce};
+pub use request_tracker::{RequestTicket, RequestTracker};
 pub use settings::{
     MintTokenOutcome, REMOTE_TOKEN_TTL_MS, build_mint_remote_token_payload,
     reduce_mint_remote_token_result, remote_token_scopes,

@@ -4,13 +4,14 @@
 >
 > **状态**：**已实现并合入主干（Phase 0–3 全部落地）**，并配套 CI/verify 自动化架构守护与纯 Reducer 随机序列压测
 >
+> **现行强制约束规范**：本文记录 2026-12-31 分层改造的设计背景与 Phase 0–3 核销过程；后续所有新增代码、模块拆分与 UI 控件库的强制准入规则一律以 [`../standards/README.md`](../standards/README.md) 为准。
+>
 > **配套可视化设计稿**：[`../design/layered-architecture-data-flow.html`](../design/layered-architecture-data-flow.html)（交互式分层浏览器 + 竞态/误删模拟对比器，`?selftest=1` 验证内嵌 Reducer 与 merge3 模型，支持 `?theme=porcelain` 白肤与 `?only=<sectionId>` 单区块查看） · [预览 PNG](../design/layered-architecture-preview.png)
 >
 > **适用范围**：`native/crates/workstation-server`（Rust Core）、`apps/desktop`（NSH 原生桌面客户端）、Tern 插件 / `workstation` CLI / 未来远程客户端与 Agent 调用方
 >
 > **关联文档**：
 > - 编排工坊实现设计：[`workflow-orchestration-studio-design.md`](./workflow-orchestration-studio-design.md)
-> - 核心链路审计：[`../qa/core-chain-and-workflow-audit.md`](../qa/core-chain-and-workflow-audit.md)
 > - 数据模型与防巨表：[`data-model-and-storage-bloat-guard.md`](./data-model-and-storage-bloat-guard.md)
 
 ---

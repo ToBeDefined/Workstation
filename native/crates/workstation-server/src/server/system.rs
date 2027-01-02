@@ -80,33 +80,31 @@ impl RpcCapabilityModule for SystemCapability {
     ) -> RpcFuture<'a> {
         Box::pin(async move {
             let state = ctx.state;
+            let app_runtime = crate::app_runtime::RequestPorts::new(state);
             let auth = ctx.auth;
             let actor = actor_from_auth(auth);
             match method {
                 "system.health" | "server.info" => {
                     need_scope(auth, "local:read")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .health(&actor)
                         .await
                         .map_err(RpcError::from)
                 }
 
-                "system.schemas" => Ok(state.app_runtime.system.schemas()),
+                "system.schemas" => Ok(app_runtime.system().schemas()),
 
-                "system.capabilities" => state
-                    .app_runtime
-                    .system
+                "system.capabilities" => app_runtime
+                    .system()
                     .capabilities(&actor)
                     .await
                     .map_err(RpcError::from),
 
                 "workstation.launch" => {
                     need_scope(auth, "task:submit")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .launch(params, &actor)
                         .await
                         .map_err(RpcError::from)
@@ -115,9 +113,8 @@ impl RpcCapabilityModule for SystemCapability {
                 "workstation.overview" => {
                     need_scope(auth, "task:read")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(100);
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .overview(limit, params, &actor)
                         .await
                         .map_err(RpcError::from)
@@ -126,9 +123,8 @@ impl RpcCapabilityModule for SystemCapability {
                 "workstation.mission" => {
                     need_scope(auth, "task:read")?;
                     let tid = req_str(&params, "taskId", "taskId required")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .mission(tid, &actor)
                         .await
                         .map_err(RpcError::from)
@@ -136,9 +132,8 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "workstation.resources" => {
                     need_scope(auth, "local:read")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .resources()
                         .await
                         .map_err(RpcError::from)
@@ -146,14 +141,13 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "events.subscribe" => {
                     need_scope(auth, "task:read")?;
-                    Ok(state.app_runtime.system.events_subscribe())
+                    Ok(app_runtime.system().events_subscribe())
                 }
 
                 "pool.list" => {
                     need_scope(auth, "local:read")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .pool_list()
                         .await
                         .map_err(RpcError::from)
@@ -162,9 +156,8 @@ impl RpcCapabilityModule for SystemCapability {
                 "pool.import" => {
                     need_scope(auth, "local:control")?;
                     let (paths, labels, reset_cmd) = parse_pool_import(&params);
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .pool_import(paths, labels, reset_cmd, &actor)
                         .await
                         .map_err(RpcError::from)
@@ -178,9 +171,8 @@ impl RpcCapabilityModule for SystemCapability {
                         .get("quarantine")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .pool_release(sid, tid, quarantine)
                         .await
                         .map_err(RpcError::from)
@@ -188,9 +180,8 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "worktree.remove" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .worktree_remove(params)
                         .await
                         .map_err(RpcError::from)
@@ -198,9 +189,8 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "worktree.prune" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .worktree_prune(params)
                         .await
                         .map_err(RpcError::from)
@@ -208,9 +198,8 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "device.list" => {
                     need_scope(auth, "local:read")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .device_list()
                         .await
                         .map_err(RpcError::from)
@@ -224,9 +213,8 @@ impl RpcCapabilityModule for SystemCapability {
                         .get("ttlMs")
                         .and_then(Value::as_i64)
                         .unwrap_or(30 * 60_000);
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .device_acquire(did, tid, ttl)
                         .await
                         .map_err(RpcError::from)
@@ -236,9 +224,8 @@ impl RpcCapabilityModule for SystemCapability {
                     need_scope(auth, "local:control")?;
                     let did = req_str(&params, "deviceId", "deviceId required")?;
                     let tid = req_str(&params, "taskId", "taskId required")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .device_release(did, tid)
                         .await
                         .map_err(RpcError::from)
@@ -247,9 +234,8 @@ impl RpcCapabilityModule for SystemCapability {
                 "verify.run" => {
                     need_scope(auth, "task:submit")?;
                     let tid = req_str(&params, "taskId", "taskId required")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .verify_run(tid, &actor)
                         .await
                         .map_err(RpcError::from)
@@ -263,9 +249,8 @@ impl RpcCapabilityModule for SystemCapability {
                         .get("autonomyProfile")
                         .and_then(Value::as_str)
                         .unwrap_or("A2");
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .analyze_command(cmd, cwd, prof)
                         .await
                         .map_err(RpcError::from)
@@ -281,9 +266,8 @@ impl RpcCapabilityModule for SystemCapability {
                         .get("workspaceRoot")
                         .and_then(Value::as_str)
                         .map(str::to_string);
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .policy_list_rules(scope, root)
                         .await
                         .map_err(RpcError::from)
@@ -293,9 +277,8 @@ impl RpcCapabilityModule for SystemCapability {
                     if auth.full {
                         need_scope(auth, "local:control")?;
                     }
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .policy_add_rule(params, &actor)
                         .await
                         .map_err(RpcError::from)
@@ -309,9 +292,8 @@ impl RpcCapabilityModule for SystemCapability {
                         .get("id")
                         .or_else(|| params.get("ruleId"))
                         .and_then(Value::as_str);
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .policy_delete_rule(id, &actor)
                         .await
                         .map_err(RpcError::from)
@@ -319,14 +301,13 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "driver.list" => {
                     need_scope(auth, "local:read")?;
-                    Ok(state.app_runtime.system.driver_list(&actor))
+                    Ok(app_runtime.system().driver_list(&actor))
                 }
 
                 "doctor" => {
                     need_scope(auth, "local:read")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .doctor(&actor)
                         .await
                         .map_err(RpcError::from)
@@ -334,9 +315,8 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "auth.createToken" | "auth.createInvite" => {
                     let (pid, scopes, ttl, jwk) = parse_create_token(&params);
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .auth_create_token(&pid, scopes, ttl, jwk, &actor)
                         .await
                         .map_err(RpcError::from)
@@ -346,9 +326,8 @@ impl RpcCapabilityModule for SystemCapability {
                     if auth.peer != "uds" {
                         need_scope(auth, "gate:resolve")?;
                     }
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .auth_step_up(params, &actor, &auth.peer)
                         .await
                         .map_err(RpcError::from)
@@ -357,9 +336,8 @@ impl RpcCapabilityModule for SystemCapability {
                 "settings.get" => {
                     need_scope(auth, "settings:read")?;
                     let key = params.get("key").and_then(Value::as_str).unwrap_or("");
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .settings_get(key)
                         .await
                         .map_err(RpcError::from)
@@ -369,9 +347,8 @@ impl RpcCapabilityModule for SystemCapability {
                     need_scope(auth, "local:control")?;
                     let key = params.get("key").and_then(Value::as_str).unwrap_or("");
                     let val = params.get("value").and_then(Value::as_str).unwrap_or("");
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .settings_set(key, val, &actor)
                         .await
                         .map_err(RpcError::from)
@@ -379,24 +356,21 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "mcp.list" => {
                     need_scope(auth, "settings:read")?;
-                    state
-                        .app_runtime
-                        .system
+                    app_runtime
+                        .system()
                         .mcp_list(params)
                         .await
                         .map_err(RpcError::from)
                 }
 
-                "mcp.upsert" => state
-                    .app_runtime
-                    .system
+                "mcp.upsert" => app_runtime
+                    .system()
                     .mcp_upsert(params, &actor)
                     .await
                     .map_err(RpcError::from),
 
-                "mcp.delete" => state
-                    .app_runtime
-                    .system
+                "mcp.delete" => app_runtime
+                    .system()
                     .mcp_delete(params, &actor)
                     .await
                     .map_err(RpcError::from),

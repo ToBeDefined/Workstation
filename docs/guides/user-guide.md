@@ -12,7 +12,7 @@
 - **原生重型组件与独立多窗口**：内置 `DiffView`（Split/Unified 与单文件/全量 Patch 原地切换不 remount、`DiffViewApi` 展开/折叠）、原生 `Editor`（50+ 语言语法高亮代码浏览）、`Terminal` + 真 `forkpty` 交互式 Shell（支持 Ctrl-C / 清屏 / 重启 Shell），并支持声明式多窗口弹出独立 Diff 审阅窗、独立终端窗、任务看板窗。新建任务 / `⌘K` 快速派发 / Draft MR / 截图放大为窗口内覆盖层，ESC 快捷关闭。
 - **扩展面板齐全**：目录池导入与互斥租约（适配 `FutuClient1..N` 多目录并行模式）、iOS/Android 模拟器无头启停与移动验证截图查看/放大、GitLab MR 列表/搜索/Diff/强制 Draft MR（Token 以 `0600` 权限文件安全存储）、原生语法高亮代码浏览器、连接与设置面板（本机 UDS 与远程 WSS+TLS+DPoP 切换、一键签发绑定本机公钥的 Token、TOTP 提权弹窗自动重试、自定义 CA 路径、显式 TLS 跳过开关、FPS 性能面板）。
 - **Super-agent 自主闭环（默认 `autonomy` + `A2`）**：发送目标后自动探测/执行验收命令，独立验证 agent 产出（不信任 agent 自报），失败证据自修复回投，受保护测试/验收脚本被篡改时字节级还原并判违规，语义停滞自动熔断开 Gate 请求人工换方向。
-- **iOS / Android 一体化移动验证**：`mobile.rs` 自动租用未启动模拟器并无头启动（不干扰正在使用的设备、不弹 Simulator 窗口），执行 xcodebuild/gradlew 构建、安装、启动与点击/输入/文本断言，截图落盘为原生证据，失败自动带证据回投自修复。也支持 `mode: "workflow"` 多节点 DAG 工作流引擎（有界并行子任务、上游摘要注入、失败节点 Gate）。
+- **iOS / Android 一体化移动验证**：移动验证模块（`workstation-infrastructure::mobile`）自动租用未启动模拟器并无头启动（不干扰正在使用的设备、不弹 Simulator 窗口），执行 xcodebuild/gradlew 构建、安装、启动与点击/输入/文本断言，截图落盘为原生证据，失败自动带证据回投自修复。也支持 `mode: "workflow"` 多节点 DAG 工作流引擎（有界并行子任务、上游摘要注入、失败节点 Gate）。
 - **多 Harness 支持 + 上下文胶囊**：主力走 `omp` RPC v2 驱动（`omp-rpc`），同时支持任意 ACP v1 stdio agent（`acp-v1` / `acp:<cmd>`）；跨 Harness 切换时生成包含「已证伪方案（禁止重走）」的上下文胶囊无缝交接。
 - **多工作区策略与互斥**：支持单仓 `worktree`、多本地目录池 `pool`（适配 `FutuClient1..N` 由根壳仓拉取子仓的管理模式）、原地 `in-place`（写者租约互斥）与自动识别 `auto`；模拟器/设备租约避免并发抢同一台模拟器。
 - **安全第一**：
@@ -123,7 +123,7 @@ workstation schemas
 2. **CLI**：使用 `workstation workflow show / add / remove / retry / parallel`（支持 `--ver <expectedGraphVersion>` 做 CAS）。
 3. **RPC**：`workflow.getGraph`（`local:read`，返回合并拓扑与运行态的 `nodes`、`graphVersion`、`layers`、`maxParallel`）与 `workflow.mutate`（`task:submit`，批量 `ops` 单事务提交、幂等键去重、版本 CAS，返回 `rewiredEdges`/`warnings`/`parentShouldRun`）。
 
-深入设计见 [动态工作流设计](../architecture/dynamic-workflow-design.md)。
+深入设计见 [Workflow Studio 与动态工作流设计](../architecture/workflow-orchestration-studio-design.md)。
 
 ## 工作流编排工坊（Workflow Studio）
 

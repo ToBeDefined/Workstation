@@ -298,7 +298,7 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
             task_id: Some(tid.clone()),
             run_id: None,
             kind: "seed".into(),
-            payload: json!({ "i": i }),
+            payload: json!({ "i": i }).into(),
         })
         .collect();
     let seeded = store.append_events_batch(seed_batch, false).await.unwrap();
@@ -314,7 +314,7 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
     let writer_task = tokio::spawn(async move {
         for i in 0..120 {
             concurrent_store
-                .append_event(
+                .record_domain_event(
                     Some(concurrent_tid.clone()),
                     None,
                     "during_sub",
@@ -340,7 +340,7 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
     writer_task.await.unwrap();
 
     let live_ev = store
-        .append_event(
+        .record_domain_event(
             Some(tid.clone()),
             None,
             "live_marker",

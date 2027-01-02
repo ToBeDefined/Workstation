@@ -2,7 +2,8 @@
 
 > 状态日期：2026-12-30 · 已合入 `main` 并成为唯一桌面客户端
 >
-> 桌面客户端已从 MyGo（Go）替换为 **Native Shell（NSH `0.11.1`）+ 纯 Rust**，MyGo 客户端代码与 `tools/uivet` 已全部移除。本文记录现行 `apps/desktop` 的架构、验证方式与实测结论。
+> 桌面客户端基于 **Native Shell（NSH `0.11.1`）+ 纯 Rust** 实现，是仓库唯一的桌面客户端。本文记录 `apps/desktop` 的现行实现、验证方式与各轮实测结论。
+> **现行强制约束规范**：后续桌面端 MVI 切片、状态隔离与四层控件库重构规范一律以 [`../standards/02-desktop-mvi-and-feature-slices.md`](../standards/02-desktop-mvi-and-feature-slices.md) 与 [`../standards/03-ui-design-system-and-component-kit.md`](../standards/03-ui-design-system-and-component-kit.md) 为准。
 > **最新一轮（动态 DAG 在线编辑、子门禁父级裁决、核心链路修复）见文末第 13 节**；正文第 7–12 节保留各历史轮次当时的实测记录。
 
 ---
@@ -13,32 +14,35 @@
 - **零 WebView、零 QuickJS / JavaScript 虚拟机**（不靠 Web 页面渲染）：
   - `cargo tree --edges normal` 检查无任何 `quickjs` / `nsh-js` 依赖；
   - `otool -L` 检查最终二进制只链接 `AppKit`、`QuartzCore`、`CoreText`、`CoreGraphics`、`Foundation`、`Security`、`IOSurface`、`Network` 等系统原生框架，**不链接 `WebKit` 与 `JavaScriptCore`**。
-- 与 `workstation-server` 的关系与 MyGo 版完全一致：**Server 常驻持有任务/账本/审批/DAG/上下文，UI 是无状态客户端**。进程崩溃不影响后台 Agent 任务。
+- 与 `workstation-server` 的架构关系：**Server 常驻持有任务/账本/审批/DAG/上下文，UI 是无状态客户端**。进程崩溃不影响后台 Agent 任务。
 - 分支还顺带修复了 `workstation-server` 的一个真实崩溃 bug：中文 Agent 输出触发 `supervisor.rs` 按字节切片 `[..80]` 和 32KB `drain(..keep)` 落在 UTF-8 字符边界内部导致 tokio worker panic（详见第 6 节）。
 
 ---
 
 ## 2. 工程结构与 Clean 分层
 
-`apps/desktop` 是独立的 Cargo 包（自带空 `[workspace]`、`Cargo.lock` 已锁定，不污染 `native/Cargo.toml` 工作区，也不改变现有 `scripts/verify.sh` 默认行为）。
+`apps/desktop` 是独立的 Cargo 工作区（`Cargo.lock` 已锁定，不污染 `native/Cargo.toml` 工作区，零 WebView / 零 QuickJS）：
 
 ```
 apps/desktop/
 ├── Cargo.toml / Cargo.lock     # nsh-* =0.11.1 精确锁定；default-features=false；零 QuickJS
 ├── nsh.json                    # 纯 Rust 根声明："rust": ".", "root": "App" + capabilities（windows / process.env / openUrl）
+├── crates/
+│   ├── workstation-desktop-core/ # 纯 Rust MVI Reducer、状态机与 ViewModel 核心（零 NSH / 零 IO）
+│   └── workstation-ui-kit/       # 跨主题纯 NSH 设计令牌（tokens/generated.rs）、原语与复合控件（零业务依赖）
 ├── src/
 │   ├── main.rs                 # 可执行入口：--server-socket、--self-test、--version、--fps、--background，run_app(AppSource::Rust)
 │   ├── lib.rs                  # #[component] App 根组件、#[native_module("app/native")]、隐藏标题栏 WindowAttributes
-│   ├── types.rs                # 对齐 Server serde camelCase 的完整 DTO；null_to_default 容错反序列化
-│   ├── dpop.rs                 # Ed25519 DPoP 密钥（0600 文件，与 MyGo 共用 desktop-dpop.key）、JWK、RFC7638 JKT、DPoP JWT Proof
+│   ├── types/                  # 对齐 Server serde camelCase 的 DTO 模块目录
+│   ├── dpop.rs                 # Ed25519 DPoP 密钥（0600 文件 desktop-dpop.key）、JWK、RFC7638 JKT、DPoP JWT Proof
 │   ├── rpc.rs                  # RpcTransport trait + UDS NDJSON 客户端（自动重连）+ WSS 客户端（独立 tokio actor 线程、TLS/自定义 CA/DPoP/TOTP step-up/心跳）
 │   ├── timeline.rs             # 纯函数：领域事件 -> TimelineItem（工具卡配对、验收/门禁/移动事件映射）+ 移动端步骤 DSL 解析
 │   ├── pty.rs                  # 基于 forkpty 的真 PTY 会话（非阻塞读、写、TIOCSWINSZ、Ctrl-C/SIGHUP 清理防僵尸）
-│   ├── state.rs                # App Store：全部 UI Signal + RPC actions（blocking -> 引擎线程写 signal）+ 推送合并刷新
-│   ├── theme.rs                # Obsidian 深色色板、shadcn Token JSON（同步染色 TextView/DiffView/Editor/Terminal）、弹簧/贝塞尔动效参数
-│   ├── ui_kit.rs               # workstation-ui 皮肤层：按钮/胶囊/卡片/输入框/SVG 图标/分段选择/模态容器/开关按钮（动效与主题统一封装）
+│   ├── state/                  # App Store 分域模块：子 Store、Intent 分发、RPC actions、推送合并与 workflow_studio/ 桥接
+│   ├── theme.rs                # 宿主主题持久化适配（重导出 workstation-ui-kit::tokens）
+│   ├── ui_kit.rs               # 应用级 UI 控件重导出（re-export workstation-ui-kit）与状态映射包装
 │   └── views/
-│       ├── shell.rs            # 主骨架、全局快捷键（⌘K/⌘B/⌘N）、主路由、底部状态条、Toast、3 个独立多窗口控制器
+│       ├── shell.rs            # 主骨架、全局快捷键（⌘K/⌘B/⌘N）、主路由、底部状态条、Toast、独立多窗口控制器
 │       ├── titlebar.rs         # 原生隐藏标题栏（TitleBar 自动避让红绿灯）+ 品牌 SVG 图标 + 面包屑 + 连接徽章
 │       ├── task_nav.rs         # 任务第一维度侧栏：搜索、筛选（全部/待审批/进行中）、实时状态胶囊、底部功能导航、独立窗口入口
 │       ├── task_workspace.rs   # 任务工作台：任务头、5 个子标签、跨子标签置顶 Gate 横幅、流式时间线、插话纠偏台
@@ -48,16 +52,19 @@ apps/desktop/
 │       ├── mr_code.rs          # GitLab MR 列表/详情/MR Diff/创建 Draft MR + 代码浏览（repo.tree + 原生 Editor 语法高亮）
 │       ├── settings.rs         # UDS/WSS 连接切换、CA 证书/显式跳过校验开关、DPoP JWK 与一键 Token 签发、GitLab 配置、FPS 面板、TOTP 提权弹窗
 │       ├── terminal_view.rs    # 内嵌真 PTY 交互式终端（nsh-base Terminal + TerminalApi.write_bytes + 按键回写 + 重启/清屏/Ctrl-C）
-│       └── modals.rs           # 新建任务弹窗（完整参数/隔离/模式/ACP/移动验证选项）、⌘K Omni 快速派发、Draft MR 弹窗
+│       ├── modals.rs           # 新建任务弹窗（完整参数/隔离/模式/ACP/移动验证选项）、⌘K Omni 快速派发、Draft MR 弹窗
+│       ├── studio_modals.rs    # Workflow Studio 纯 MVI 弹窗视图
+│       └── workflow_studio/    # Workflow Studio 三栏原生画布、属性检查器、预检诊断与模板库视图
 ├── tests/                      # 纯 Rust cargo test：单元、Headless UI、PTY、UDS 断线重连、TLS WSS+DPoP+TOTP 安全集成
 ├── App.test.tsx                # NSH 平台测试宿主冒烟用例
-├── e2e/workstation_e2e.test.tsx  # 7 个真实 AppKit 离屏 E2E 场景
-├── e2e/theme_presets.test.tsx  # 7 套主题实时切换与跨实例持久化 E2E（2 个场景，12 张主题截图）
-├── e2e/workflow_dynamic_e2e.test.tsx  # 动态 DAG 在线添加/自动执行/移除预览/重跑 E2E（1 个场景，截图 18–21）
+├── e2e/workstation_e2e.test.tsx         # 真实 AppKit 离屏 E2E 场景
+├── e2e/theme_presets.test.tsx           # 7 套主题实时切换与跨实例持久化 E2E（12 张主题截图）
+├── e2e/workflow_dynamic_e2e.test.tsx    # 动态 DAG 在线添加/自动执行/移除预览/重跑 E2E（截图 18–21）
+├── e2e/workflow_studio_e2e.test.tsx     # Workflow Studio 画布编排与多窗口隔离 E2E（截图 22–37）
 └── scripts/
     ├── demo_fixture.py         # 隔离演示/对比数据环境（真实 workstation-server + fake-omp，自修复任务 + 待审批高危门禁 + Swift/Kotlin Diff）
     ├── verify-e2e.sh           # 一键可重复全量验证（零 WebView/QuickJS 断言 → cargo test → 隔离 Server → 离屏 E2E → 截图检查）
-    └── build-app.sh            # 打包 dist/desktop/Workstation.app（独立 Bundle ID、ad-hoc 签名、二进制级安全检查）
+    └── build-app.sh            # 打包 dist/desktop/Workstation.app（独立 Bundle ID、签名、二进制级安全检查）
 ```
 
 ### 2.1 线程与状态纪律（规避此前 Go 客户端踩过的坑）
@@ -69,25 +76,23 @@ apps/desktop/
 
 ---
 
-## 3. 功能对照记录：NSH 版 vs 已移除的 MyGo 版
+## 3. 核心能力一览
 
-> 下表为替换前的对照记录（MyGo 列仅供历史参考，当前仓库已删除 MyGo 客户端代码）。
-
-| 能力域 | MyGo 版（`apps/desktop`） | NSH 版（`apps/desktop`，本分支） | 备注 |
-|---|---|---|---|
-| 任务优先侧栏（搜索/筛选/状态徽标/折叠） | ✅ | ✅（SVG 矢量图标 + 状态色动态胶囊 + 弹簧/曲线过渡） | `⌘B` 切换，收起后内容区自动铺满 |
-| 原生隐藏式标题栏 + 红绿灯避让 | ✅ 手写避让坐标 | ✅ `TitleBarStyle::Hidden` + `nsh_base::title_bar()` 自动测量避让 | 全屏切换系统控件收起/展开自动平滑跟随 |
-| 会话时间线（用户/Agent/工具/验收/门禁/完成） | ✅ | ✅（流式 `TextView` `streaming: true` 增量 Markdown + CJK 避头尾 + 工具卡折叠/展开） | 支持实时 `text_delta` 流式气泡（脉冲点 + 未闭合语法补全显示） |
-| 门禁 Gate 审批 | ✅ | ✅ **跨 5 个子标签置顶横幅** + 风险等级色标 + 推荐选项置顶 + `actionDigest`/`expectedRevision` 校验 + 裁决 toast | E2E 已在 Diff 页保持置顶验证，并在 UI 点击「批准一次」后真实驱动 Server 完成门禁任务 |
-| 远程高危 Gate TOTP 二次提权 | ✅ | ✅ `step_up` 走 `auth.stepUp` 换绑定本机 DPoP 公钥的 5 分钟提权 Token，并在原 WSS 连接上重新 `auth.login` 原地更新 scope 后自动重试刚才的门禁 | 已通过真实 TLS WSS 集成测试验证错码拒绝、正码提权 |
-| 代码 Diff 查看 | MyGo `DiffView` | NSH `DiffView`：Split/Unified **prop 热切换不 remount**、单文件 / 全量 Patch 模式、`DiffViewApi` 展开/折叠全部、文件列表 `+/-` 分色统计 | MyGo 限制切换布局需 remount；NSH 由响应式 Prop 原地更新 |
-| 独立多窗口 | MyGo 有限支持 | ✅ 原生 `window()` 声明式多窗口：**独立 Diff 审阅窗、独立交互终端窗、独立任务看板窗**（与主窗口共享同一 Store 实时同步） | E2E 已验证开启、单独截图与 `pressClose` 关闭 |
-| 内嵌交互终端 | ❌ 无内置 PTY 终端组件 | ✅ **`forkpty` + `zsh` 真 PTY + NSH `Terminal` ANSI 渲染**（支持按键输入、中文输入、Ctrl-C、清屏、重启 Shell、独立窗口弹出） | 单元测试覆盖执行命令、Ctrl-C 打断 `sleep` 后继续执行、重复 `stop()` 幂等 |
-| 跨 Harness 切换与上下文胶囊 | ✅ | ✅ 胶囊 Markdown 预览（估算 token / 省略条数）+ 一键切回 `omp-rpc` 或交给 ACP 续跑（`thread.switchDriver`） | Server 侧同一契约 |
-| 任务看板 / 多仓目录池 / 移动设备与验证 | ✅ | ✅ 看板统计与 Attention Inbox 快捷审批、目录池导入（`FutuClient1` 多目录模式）与互斥租约展示、模拟器无头启停、移动验证记录与截图放大 | 模拟器操作全部显式按钮触发，不自作主张弹用户模拟器 |
-| GitLab MR 与代码浏览 | ✅ | ✅ MR 列表/筛选/搜索项目/MR Diff/Draft MR 创建与浏览器打开；代码树浏览 + **NSH `Editor` 50+ 语言原生语法高亮**（行号/折叠/缩进参考线） | 当前代码浏览为只读查看（与 MyGo `code.go` 一致，未接 LSP 会话流） |
-| 远程安全连接（UDS / WSS + DPoP + 自定义 CA + Scope） | ✅ | ✅ UDS 断线自动重连与重订阅；WSS 独立 tokio actor 线程，支持自定义根 CA PEM、显式开关跳过 TLS 校验（带警告）、Token 一键签发、Scope 显示 | Rust WSS 安全集成测试全部通过 |
-| 键盘快捷键与通知 | ⌘K / ⌘B / Toast | ⌘K Omni、⌘B 侧栏、⌘N 新建任务、Esc 关弹窗（原生 IME 组字优先）+ 弹簧入场 Toast 自动消隐 | 弹窗内 `Input` 原生走 `NSTextInputClient` |
+| 能力域 | NSH 原生桌面实现（`apps/desktop`） | 备注 |
+|---|---|---|
+| 任务优先侧栏（搜索/筛选/状态徽标/折叠） | ✅ SVG 矢量图标 + 状态色动态胶囊 + 弹簧/曲线过渡 | `⌘B` 切换，收起后内容区自动铺满 |
+| 原生隐藏式标题栏 + 红绿灯避让 | ✅ `TitleBarStyle::Hidden` + `nsh_base::title_bar()` 自动测量避让 | 全屏切换系统控件收起/展开自动平滑跟随 |
+| 会话时间线（用户/Agent/工具/验收/门禁/完成） | ✅ 流式 `TextView` `streaming: true` 增量 Markdown + CJK 避头尾 + 工具卡折叠/展开 | 支持实时 `text_delta` 流式气泡（脉冲点 + 未闭合语法补全显示） |
+| 门禁 Gate 审批 | ✅ **跨 5 个子标签置顶横幅** + 风险等级色标 + 推荐选项置顶 + `actionDigest`/`expectedRevision` 校验 + 裁决 toast | E2E 已在 Diff 页保持置顶验证，并在 UI 点击「批准一次」后真实驱动 Server 完成门禁任务 |
+| 远程高危 Gate TOTP 二次提权 | ✅ `step_up` 走 `auth.stepUp` 换绑定本机 DPoP 公钥的 5 分钟提权 Token，并在原 WSS 连接上重新 `auth.login` 原地更新 scope 后自动重试刚才的门禁 | 已通过真实 TLS WSS 集成测试验证错码拒绝、正码提权 |
+| 代码 Diff 查看 | ✅ NSH `DiffView`：Split/Unified **prop 热切换不 remount**、单文件 / 全量 Patch 模式、`DiffViewApi` 展开/折叠全部、文件列表 `+/-` 分色统计 | 由响应式 Prop 原地更新 |
+| 独立多窗口 | ✅ 原生 `window()` 声明式多窗口：**独立 Diff 审阅窗、独立交互终端窗、独立任务看板窗、独立编排窗**（与主窗口共享同一 Store 实时同步） | E2E 已验证开启、单独截图与 `pressClose` 关闭 |
+| 内嵌交互终端 | ✅ **`forkpty` + `zsh` 真 PTY + NSH `Terminal` ANSI 渲染**（支持按键输入、中文输入、Ctrl-C、清屏、重启 Shell、独立窗口弹出） | 单元测试覆盖执行命令、Ctrl-C 打断 `sleep` 后继续执行、重复 `stop()` 幂等 |
+| 跨 Harness 切换与上下文胶囊 | ✅ 胶囊 Markdown 预览（估算 token / 省略条数）+ 一键切回 `omp-rpc` 或交给 ACP 续跑（`thread.switchDriver`） | Server 侧同一契约 |
+| 任务看板 / 多仓目录池 / 移动设备与验证 | ✅ 看板统计与 Attention Inbox 快捷审批、目录池导入（`FutuClient1` 多目录模式）与互斥租约展示、模拟器无头启停、移动验证记录与截图放大 | 模拟器操作全部显式按钮触发，不自作主张弹用户模拟器 |
+| GitLab MR 与代码浏览 | ✅ MR 列表/筛选/搜索项目/MR Diff/Draft MR 创建与浏览器打开；代码树浏览 + **NSH `Editor` 50+ 语言原生语法高亮**（行号/折叠/缩进参考线） | 当前代码浏览为只读查看（未接 LSP 会话流） |
+| 远程安全连接（UDS / WSS + DPoP + 自定义 CA + Scope） | ✅ UDS 断线自动重连与重订阅；WSS 独立 tokio actor 线程，支持自定义根 CA PEM、显式开关跳过 TLS 校验（带警告）、Token 一键签发、Scope 显示 | Rust WSS 安全集成测试全部通过 |
+| 键盘快捷键与通知 | ✅ ⌘K Omni、⌘B 侧栏、⌘N 新建任务、Esc 关弹窗（原生 IME 组字优先）+ 弹簧入场 Toast 自动消隐 | 弹窗内 `Input` 原生走 `NSTextInputClient` |
 
 ---
 
@@ -359,7 +364,7 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/workstation-nsh-gallery
 
 ## 13. 动态工作流 DAG 与核心链路治理落地（2026-12-30 最新一轮）
 
-本轮把工作流从「固定内置两节点、启动一次跑完」升级为 **人在回路可持续演进的动态 DAG（L1）**，并修复了核心链路审查（`docs/qa/core-chain-and-workflow-audit.md`）中的一批 P0/P1/P2 问题（逐项核销与明确未修清单见该报告第 8 节）。
+本轮把工作流从「固定内置两节点、启动一次跑完」升级为 **人在回路可持续演进的动态 DAG（L1）**，并修复了核心链路审查中的一批 P0/P1/P2 问题（相关审查报告已核销归档于 Git 历史）。
 
 ### 13.1 桌面端新增能力（100% Rust + NSH 原生控件，主题色全部走 `t::*` 色板）
 

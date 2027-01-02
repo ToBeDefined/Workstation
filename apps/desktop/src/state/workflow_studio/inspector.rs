@@ -57,7 +57,8 @@ impl Store {
         {
             self.studio_on_local_doc_edited(true);
             self.infra
-                .studio_autosave_due_ms
+                .studio
+                .autosave_due_ms
                 .store(now_ms() + 1200, Ordering::SeqCst);
         }
     }

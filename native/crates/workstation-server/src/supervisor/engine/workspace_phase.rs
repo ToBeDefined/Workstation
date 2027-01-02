@@ -65,14 +65,13 @@ impl Supervisor {
                             .ok();
                         state
                             .store
-                            .append_event(
-                                Some(task_id.to_string()),
+                            .record_task_event(
+                                task_id,
                                 None,
                                 "workspace_lease_queued",
                                 json!({ "reason": e.message }),
                             )
-                            .await
-                            .ok();
+                            .await;
                     }
                     self.clock
                         .sleep(std::time::Duration::from_millis(1000))
@@ -133,14 +132,13 @@ impl Supervisor {
                         .ok();
                     state
                         .store
-                        .append_event(
-                            Some(task_id.to_string()),
+                        .record_task_event(
+                            task_id,
                             None,
                             "workspace_failed",
                             json!({ "error": e.message }),
                         )
-                        .await
-                        .ok();
+                        .await;
                     return Ok(None);
                 }
             }
@@ -163,8 +161,8 @@ impl Supervisor {
             .ok();
         state
             .store
-            .append_event(
-                Some(task_id.to_string()),
+            .record_task_event(
+                task_id,
                 None,
                 "workspace_prepared",
                 json!({
@@ -175,8 +173,7 @@ impl Supervisor {
                     "worktreePath": prepared.worktree_path
                 }),
             )
-            .await
-            .ok();
+            .await;
         *rt.workspace.lock() = Some(prepared.clone());
         Ok(Some(prepared))
     }

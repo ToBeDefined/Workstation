@@ -1,7 +1,7 @@
 # 数据模型、SQLite 存储与防巨型表设计（现行 workstation-server）
 
 > **生效日期**：2026-12-30  
-> **代码位置**：DDL 与连接 PRAGMA 在 `native/crates/workstation-server/src/db.rs`；读写 DAO 与事务在 `store.rs`；读模型在 `read_model.rs`；清理与租约对账由 `lib.rs::spawn_maintenance` 每 30 秒自动驱动。  
+> **代码位置**：DDL 与连接池管理在 `native/crates/workstation-infrastructure/src/db.rs`；持久化仓储与事务 Outbox 在 `workstation-infrastructure`（及存量过渡层 `workstation-server/src/store/`）；读模型在 `read_model.rs`；清理与租约对账由 `lib.rs::spawn_maintenance` 每 30 秒自动驱动。  
 > **用户核心关切**：长时间运行、多任务并发、海量事件与日志下，数据库是否会出现巨型表导致查询与写入性能低下？本篇给出当前落地实现的具体防线与测试证据。
 
 ---
